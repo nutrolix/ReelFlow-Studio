@@ -216,6 +216,99 @@ export function cloudDocToCardPatch(data: Record<string, unknown>): CardStatePat
   return patch;
 }
 
+/**
+ * Safely merges an incoming Firestore card snapshot with the local card override.
+ * - While a local write is still in flight (`isPendingLocal`), keeps local fields so
+ *   stale cloud snapshots NEVER undo copy/status/video actions.
+ * - Once settled, accepts explicit cloud updates (including Undo/Restore from another device),
+ *   while preserving local fields that are simply absent in the cloud doc.
+ */
+export function mergeCloudCardIntoLocal(
+  localPatch: CardStatePatch | undefined,
+  cloudPatch: CardStatePatch,
+  isPendingLocal: boolean
+): CardStatePatch {
+  if (!localPatch) return cloudPatch;
+  if (isPendingLocal) {
+    // Keep local optimistic state intact, only fill in missing fields from cloud
+    return { ...cloudPatch, ...localPatch };
+  }
+
+  const merged: CardStatePatch = { ...localPatch, ...cloudPatch };
+
+  // Never silently wipe vocalCopied/titleCopied if cloud omitted the field
+  if (cloudPatch.vocalCopied === undefined && localPatch.vocalCopied) {
+    merged.vocalCopied = true;
+    merged.vocalCopiedAt = localPatch.vocalCopiedAt;
+  }
+  if (cloudPatch.titleCopied === undefined && localPatch.titleCopied) {
+    merged.titleCopied = true;
+    merged.titleCopiedAt = localPatch.titleCopiedAt;
+  }
+  if (cloudPatch.vocalCopied === false) {
+    merged.vocalCopiedAt = undefined;
+  }
+  if (cloudPatch.titleCopied === false) {
+    merged.titleCopiedAt = undefined;
+  }
+
+  // When cloud explicitly resets status to 'active' (from Undo in Deleted tab), clear archived timestamps
+  if (cloudPatch.status === 'active') {
+    merged.completedAt = undefined;
+    merged.deletedAt = undefined;
+  }
+
+  // If Cloudinary video was cleaned on another device, drop stale cloud URLs locally too
+  if (
+    cloudPatch.cloudinaryDeletedAt &&
+    !cloudPatch.videoPublicUrl &&
+    (!localPatch.videoUploadedAt || cloudPatch.cloudinaryDeletedAt >= localPatch.videoUploadedAt)
+  ) {
+    merged.videoPublicUrl = undefined;
+    merged.cloudinaryPublicId = undefined;
+    merged.cloudinaryCloudName = undefined;
+  }
+
+  return merged;
+}
+
+function hasAnyMetaField(ms: MetaSettings): boolean {
+  return Boolean(
+    ms.facebookPageId ||
+      ms.instagramBusinessId ||
+      ms.accessToken ||
+      ms.cloudinaryCloudName ||
+      ms.cloudinaryUploadPreset ||
+      ms.cloudinaryApiKey ||
+      ms.cloudinaryApiSecret
+  );
+}
+
+function mergeMissingMetaFields(cloudMs: MetaSettings, localMs: MetaSettings): { merged: MetaSettings; changed: boolean } {
+  let changed = false;
+  const pick = (cloudVal: string, localVal: string) => {
+    if (!cloudVal && localVal) {
+      changed = true;
+      return localVal;
+    }
+    return cloudVal || localVal || '';
+  };
+
+  const merged: MetaSettings = {
+    ...cloudMs,
+    facebookPageId: pick(cloudMs.facebookPageId, localMs.facebookPageId),
+    instagramBusinessId: pick(cloudMs.instagramBusinessId, localMs.instagramBusinessId),
+    accessToken: pick(cloudMs.accessToken, localMs.accessToken),
+    publicVideoBaseUrl: pick(cloudMs.publicVideoBaseUrl, localMs.publicVideoBaseUrl),
+    cloudinaryCloudName: pick(cloudMs.cloudinaryCloudName, localMs.cloudinaryCloudName),
+    cloudinaryUploadPreset: pick(cloudMs.cloudinaryUploadPreset, localMs.cloudinaryUploadPreset),
+    cloudinaryApiKey: pick(cloudMs.cloudinaryApiKey, localMs.cloudinaryApiKey),
+    cloudinaryApiSecret: pick(cloudMs.cloudinaryApiSecret, localMs.cloudinaryApiSecret),
+  };
+
+  return { merged, changed };
+}
+
 export async function pushAccountToCloud(uid: string, account: BrandAccount): Promise<void> {
   if (!isSafeId(uid) || !isSafeId(account.id)) return;
   const path = `users/${uid}/accounts/${account.id}`;
@@ -224,7 +317,6 @@ export async function pushAccountToCloud(uid: string, account: BrandAccount): Pr
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const payload = buildAccountPayload(account, uid, false);
-      // Remove immutable keys for update
       const { id: _id, ownerId: _ownerId, ...updateFields } = payload;
       await updateDoc(ref, updateFields);
     } else {
@@ -287,10 +379,10 @@ export async function deleteCardStateFromCloud(uid: string, cardId: string): Pro
 }
 
 /**
- * Smart one-time merge on sign-in:
- * Pushes local brand accounts & card overrides that do NOT yet exist in Firestore,
- * so a user signing in from their PWA (e.g. with Fixfly #001 completed) preserves
- * all their progress and immediately syncs it to every browser and device.
+ * Smart non-destructive one-time merge on sign-in:
+ * - Uploads missing brand accounts AND fills missing Meta/Cloudinary credentials up to Cloud.
+ * - Uploads local card overrides missing in Cloud, or strictly merges copied/completed/video
+ *   fields so signing in from a second device never accidentally undoes progress on either device.
  */
 export async function mergeLocalDataIntoCloud(
   uid: string,
@@ -304,93 +396,116 @@ export async function mergeLocalDataIntoCloud(
 
   // 1. Check existing cloud accounts
   const accCol = collection(db, 'users', uid, 'accounts');
-  const existingAccIds = new Set<string>();
+  const existingCloudAccounts = new Map<string, BrandAccount>();
   try {
     const accSnap = await getDocs(query(accCol, where('ownerId', '==', uid), limit(50)));
-    accSnap.forEach((d) => existingAccIds.add(d.id));
+    accSnap.forEach((d) => {
+      const parsed = cloudDocToBrandAccount(d.data() as Record<string, unknown>);
+      if (parsed.id) existingCloudAccounts.set(parsed.id, parsed);
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `users/${uid}/accounts`);
   }
 
   for (const acc of localAccounts) {
     if (!isSafeId(acc.id)) continue;
-    const hasMetaConfig = Boolean(
-      acc.metaSettings.accessToken ||
-        acc.metaSettings.cloudinaryCloudName ||
-        acc.metaSettings.facebookPageId ||
-        acc.metaSettings.instagramBusinessId
-    );
-    if (!existingAccIds.has(acc.id) || (hasMetaConfig && !existingAccIds.has(acc.id))) {
+    const cloudAcc = existingCloudAccounts.get(acc.id);
+    if (!cloudAcc) {
       await pushAccountToCloud(uid, acc);
       uploadedAccounts++;
+    } else if (hasAnyMetaField(acc.metaSettings)) {
+      const { merged, changed } = mergeMissingMetaFields(cloudAcc.metaSettings, acc.metaSettings);
+      if (changed) {
+        await pushAccountToCloud(uid, { ...cloudAcc, metaSettings: merged });
+        uploadedAccounts++;
+      }
     }
   }
 
   // 2. Check existing cloud card overrides
   const cardsCol = collection(db, 'users', uid, 'cardStates');
-  const existingCardIds = new Map<string, number>();
+  const existingCloudCards = new Map<string, CardStatePatch>();
   try {
     const cardSnap = await getDocs(query(cardsCol, where('ownerId', '==', uid), limit(1500)));
     cardSnap.forEach((d) => {
-      const data = d.data();
-      const ts = Math.max(
-        Number(data.publishedAt) || 0,
-        Number(data.completedAt) || 0,
-        Number(data.deletedAt) || 0,
-        Number(data.vocalCopiedAt) || 0,
-        Number(data.titleCopiedAt) || 0,
-        Number(data.videoUploadedAt) || 0
-      );
-      existingCardIds.set(d.id, ts);
+      existingCloudCards.set(d.id, cloudDocToCardPatch(d.data() as Record<string, unknown>));
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `users/${uid}/cardStates`);
   }
 
-  // Batch up to 400 docs at a time for speed
   let batch = writeBatch(db);
   let opsInBatch = 0;
 
   for (const [accountId, cardMap] of Object.entries(localOverrides)) {
     if (!isSafeId(accountId) || !cardMap) continue;
-    for (const [cardId, patch] of Object.entries(cardMap)) {
-      if (!isSafeId(cardId) || !patch || Object.keys(patch).length === 0) continue;
+    for (const [cardId, localPatch] of Object.entries(cardMap)) {
+      if (!isSafeId(cardId) || !localPatch || Object.keys(localPatch).length === 0) continue;
 
-      const localTs = Math.max(
-        Number(patch.publishedAt) || 0,
-        Number(patch.completedAt) || 0,
-        Number(patch.deletedAt) || 0,
-        Number(patch.vocalCopiedAt) || 0,
-        Number(patch.titleCopiedAt) || 0,
-        Number(patch.videoUploadedAt) || 0
-      );
+      const cloudPatch = existingCloudCards.get(cardId);
+      const ref = doc(db, 'users', uid, 'cardStates', cardId);
 
-      const existsInCloud = existingCardIds.has(cardId);
-      const cloudTs = existingCardIds.get(cardId) || 0;
-
-      // Upload if missing in cloud, OR if local has a strictly newer action timestamp
-      if (!existsInCloud || localTs > cloudTs) {
-        const ref = doc(db, 'users', uid, 'cardStates', cardId);
-        const clean = sanitizeCardPatchForCloud(patch, existsInCloud);
-        if (existsInCloud) {
-          batch.update(ref, { ...clean, updatedAt: serverTimestamp() });
-        } else {
-          batch.set(ref, {
-            ...clean,
-            cardId,
-            accountId,
-            ownerId: uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
+      if (!cloudPatch) {
+        const clean = sanitizeCardPatchForCloud(localPatch, false);
+        if (Object.keys(clean).length === 0) continue;
+        batch.set(ref, {
+          ...clean,
+          cardId,
+          accountId,
+          ownerId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
         uploadedCards++;
         opsInBatch++;
-        if (opsInBatch >= 400) {
-          await batch.commit();
-          batch = writeBatch(db);
-          opsInBatch = 0;
+      } else {
+        // Only push strictly additive / newer fields so we never undo cloud progress on sign-in
+        const additive: CardStatePatch = {};
+        const cloudExplicitlyResetVocal =
+          cloudPatch.vocalCopied === false && cloudPatch.status === 'active';
+        const cloudExplicitlyResetTitle =
+          cloudPatch.titleCopied === false && cloudPatch.status === 'active';
+        if (localPatch.vocalCopied && !cloudPatch.vocalCopied && !cloudExplicitlyResetVocal) {
+          additive.vocalCopied = true;
+          if (localPatch.vocalCopiedAt) additive.vocalCopiedAt = localPatch.vocalCopiedAt;
         }
+        if (localPatch.titleCopied && !cloudPatch.titleCopied && !cloudExplicitlyResetTitle) {
+          additive.titleCopied = true;
+          if (localPatch.titleCopiedAt) additive.titleCopiedAt = localPatch.titleCopiedAt;
+        }
+        if (
+          (localPatch.status === 'completed' || localPatch.status === 'deleted') &&
+          cloudPatch.status !== 'completed' &&
+          cloudPatch.status !== 'deleted' &&
+          (localPatch.completedAt || localPatch.deletedAt || 0) >
+            Math.max(cloudPatch.vocalCopiedAt || 0, cloudPatch.titleCopiedAt || 0)
+        ) {
+          additive.status = localPatch.status;
+          if (localPatch.completedAt) additive.completedAt = localPatch.completedAt;
+          if (localPatch.deletedAt) additive.deletedAt = localPatch.deletedAt;
+        }
+        if (localPatch.videoPublicUrl && !cloudPatch.videoPublicUrl && !cloudPatch.cloudinaryDeletedAt) {
+          additive.videoPublicUrl = localPatch.videoPublicUrl;
+          additive.cloudinaryPublicId = localPatch.cloudinaryPublicId;
+          additive.cloudinaryCloudName = localPatch.cloudinaryCloudName;
+          additive.videoFileName = localPatch.videoFileName;
+          additive.videoMimeType = localPatch.videoMimeType;
+          additive.videoSizeBytes = localPatch.videoSizeBytes;
+          additive.videoUploadedAt = localPatch.videoUploadedAt;
+        }
+
+        const clean = sanitizeCardPatchForCloud(additive, false);
+        if (Object.keys(clean).length > 0) {
+          batch.update(ref, { ...clean, updatedAt: serverTimestamp() });
+          uploadedCards++;
+          opsInBatch++;
+        }
+      }
+
+      if (opsInBatch >= 400) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opsInBatch = 0;
       }
     }
   }

@@ -1,6 +1,8 @@
 import { memo, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Check,
+  Cloud,
+  CloudUpload,
   Copy,
   Download,
   Instagram,
@@ -26,9 +28,11 @@ interface ScriptCardItemProps {
   isArchiveView: boolean;
   metaConfigured: boolean;
   instagramReady: boolean;
+  cloudinaryConfigured: boolean;
   onCopyVocal: (card: ScriptCard) => void;
   onCopyTitle: (card: ScriptCard) => void;
   onUploadVideo: (card: ScriptCard, file: File) => Promise<void>;
+  onSyncVideoToCloud: (card: ScriptCard) => Promise<void>;
   onDownloadVideo: (card: ScriptCard) => Promise<void>;
   onRemoveVideo: (card: ScriptCard) => Promise<void>;
   onShareInstagram: (card: ScriptCard) => Promise<void>;
@@ -46,9 +50,11 @@ export const ScriptCardItem = memo(function ScriptCardItem({
   isArchiveView,
   metaConfigured,
   instagramReady,
+  cloudinaryConfigured,
   onCopyVocal,
   onCopyTitle,
   onUploadVideo,
+  onSyncVideoToCloud,
   onDownloadVideo,
   onRemoveVideo,
   onShareInstagram,
@@ -63,33 +69,62 @@ export const ScriptCardItem = memo(function ScriptCardItem({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [syncingCloud, setSyncingCloud] = useState(false);
   const [sharingIg, setSharingIg] = useState(false);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
+  const [previewMissing, setPreviewMissing] = useState(false);
 
-  const hasVideo = Boolean(card.videoFileName);
+  const hasCloudVideo = Boolean(card.videoPublicUrl && card.videoPublicUrl.startsWith('http'));
+  const hasVideo = Boolean(card.videoFileName || hasCloudVideo);
   const canPublish = hasVideo && metaConfigured;
-  const bothCopied = card.vocalCopied && card.titleCopied;
+  const bothCopied = Boolean(card.vocalCopied && card.titleCopied);
+  const anyCopied = Boolean(card.vocalCopied || card.titleCopied);
 
+  // Clean up only blob: URLs when previewUrl changes or unmounts
   useEffect(() => {
     return () => {
-      if (previewUrl) {
+      if (previewUrl && previewUrl.startsWith('blob:')) {
         URL.revokeObjectURL(previewUrl);
       }
     };
   }, [previewUrl]);
+
+  // Reset cached preview if the attached video changes or is removed from another device
+  useEffect(() => {
+    setPreviewMissing(false);
+    if (!hasVideo) {
+      setShowPlayer(false);
+      setPreviewUrl(null);
+      return;
+    }
+    if (previewUrl && !previewUrl.startsWith('blob:') && card.videoPublicUrl && previewUrl !== card.videoPublicUrl) {
+      setPreviewUrl(card.videoPublicUrl);
+    }
+  }, [hasVideo, card.videoPublicUrl, card.videoUploadedAt, previewUrl]);
 
   const handleTogglePreview = async () => {
     if (showPlayer) {
       setShowPlayer(false);
       return;
     }
+    setPreviewMissing(false);
     if (!previewUrl) {
       setLoadingPreview(true);
       try {
         const record = await getVideoBlob(card.id);
         if (record?.blob) {
           setPreviewUrl(URL.createObjectURL(record.blob));
+        } else if (hasCloudVideo && card.videoPublicUrl) {
+          setPreviewUrl(card.videoPublicUrl);
+        } else {
+          setPreviewMissing(true);
+        }
+      } catch {
+        if (hasCloudVideo && card.videoPublicUrl) {
+          setPreviewUrl(card.videoPublicUrl);
+        } else {
+          setPreviewMissing(true);
         }
       } finally {
         setLoadingPreview(false);
@@ -103,15 +138,25 @@ export const ScriptCardItem = memo(function ScriptCardItem({
     if (!file) return;
     e.target.value = '';
     setUploading(true);
+    setPreviewMissing(false);
     try {
       await onUploadVideo(card, file);
-      if (previewUrl) {
+      if (previewUrl && previewUrl.startsWith('blob:')) {
         URL.revokeObjectURL(previewUrl);
       }
       setPreviewUrl(URL.createObjectURL(file));
       setShowPlayer(true);
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleSyncCloudClick = async () => {
+    setSyncingCloud(true);
+    try {
+      await onSyncVideoToCloud(card);
+    } finally {
+      setSyncingCloud(false);
     }
   };
 
@@ -144,58 +189,89 @@ export const ScriptCardItem = memo(function ScriptCardItem({
 
   return (
     <article
-      className={`group relative w-full max-w-full min-w-0 overflow-hidden bg-white border rounded-2xl shadow-sm hover:shadow-xl transition-all duration-200 hover:-translate-y-0.5 flex flex-col ${
+      className={`group relative w-full max-w-full min-w-0 overflow-hidden bg-white rounded-2xl transition-all duration-200 hover:-translate-y-0.5 flex flex-col ${
         bothCopied
-          ? 'border-emerald-300 shadow-emerald-500/10'
-          : `border-slate-200/90 ${theme.cardHoverBorder}`
+          ? 'border-2 border-emerald-900 shadow-lg shadow-emerald-900/20'
+          : anyCopied
+          ? 'border-2 border-emerald-700 shadow-md shadow-emerald-700/15'
+          : `border border-slate-200/90 shadow-sm hover:shadow-xl ${theme.cardHoverBorder}`
       }`}
     >
-      {/* Stylish top brand gradient accent ribbon */}
+      {/* Stylish top accent ribbon — turns deep dark emerald on any copy */}
       <div
-        className={`h-1.5 w-full ${
-          bothCopied ? 'bg-gradient-to-r from-emerald-500 via-green-400 to-teal-500' : theme.cardTopBar
+        className={`h-2 w-full ${
+          bothCopied
+            ? 'bg-gradient-to-r from-emerald-950 via-emerald-800 to-teal-900'
+            : anyCopied
+            ? 'bg-gradient-to-r from-emerald-800 via-teal-700 to-emerald-900'
+            : theme.cardTopBar
         }`}
       />
 
       <div className="p-3.5 sm:p-5 flex flex-col gap-3.5 sm:gap-4 flex-1 min-w-0">
         {/* Clean card metadata line + stylish utility icon controls */}
         <div className="flex items-start justify-between gap-2 min-w-0">
-          <div className="flex items-center flex-wrap gap-x-1.5 sm:gap-x-2 gap-y-0.5 text-xs text-slate-500 min-w-0 flex-1">
-            <span className={`font-mono font-bold tabular-nums text-[13px] ${bothCopied ? 'text-emerald-700' : theme.indexText}`}>
+          <div className="flex items-center flex-wrap gap-x-1.5 sm:gap-x-2 gap-y-1 text-xs text-slate-500 min-w-0 flex-1">
+            <span
+              className={`font-mono font-extrabold tabular-nums text-[13px] ${
+                anyCopied ? 'text-emerald-900' : theme.indexText
+              }`}
+            >
               #{String(card.index).padStart(3, '0')}
             </span>
             <span aria-hidden="true">·</span>
-            <span className={`font-hindi font-semibold truncate ${bothCopied ? 'text-emerald-700' : theme.angleText}`}>
+            <span
+              className={`font-hindi font-semibold truncate ${
+                anyCopied ? 'text-emerald-900' : theme.angleText
+              }`}
+            >
               {card.angle}
             </span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums font-medium">{card.wordCount} शब्द</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums font-medium">~{card.estimatedSeconds}s</span>
+            {bothCopied && card.status === 'active' && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-900 text-white text-[10px] font-bold">
+                <Check className="w-2.5 h-2.5" />
+                2/2 Copied
+              </span>
+            )}
+            {anyCopied && !bothCopied && card.status === 'active' && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-800 text-white text-[10px] font-bold">
+                <Check className="w-2.5 h-2.5" />
+                1/2 Copied
+              </span>
+            )}
             {card.aiEnhanced && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="text-fuchsia-700 font-semibold">Fresh Mix</span>
               </>
             )}
-            {card.cloudinaryPublicId && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-sky-700 font-semibold">Cloud Ready</span>
-              </>
+            {hasCloudVideo && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px] font-bold border border-sky-200">
+                <Cloud className="w-2.5 h-2.5 shrink-0" />
+                Cloud Synced
+              </span>
+            )}
+            {hasVideo && !hasCloudVideo && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold border border-amber-200">
+                Device Only
+              </span>
             )}
             {!card.cloudinaryPublicId && card.cloudinaryDeletedAt && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-emerald-700 font-medium">Cloud Cleaned</span>
+                <span className="text-emerald-800 font-semibold">Cloud Cleaned</span>
               </>
             )}
             {statusText && (
               <>
                 <span aria-hidden="true">·</span>
                 <span
-                  className={`font-semibold ${
-                    card.status === 'deleted' ? 'text-rose-600' : 'text-emerald-700'
+                  className={`font-bold ${
+                    card.status === 'deleted' ? 'text-rose-700' : 'text-emerald-900'
                   }`}
                 >
                   {statusText}
@@ -246,10 +322,11 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                 <button
                   type="button"
                   onClick={() => onRestore(card)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg cursor-pointer transition-colors whitespace-nowrap"
+                  title="Undo and move back to Active Cards (resets copy state)"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer transition-colors whitespace-nowrap shadow-xs"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Restore
+                  Undo
                 </button>
                 <button
                   type="button"
@@ -266,18 +343,18 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           </div>
         </div>
 
-        {/* Section 1: 30-Second Devanagari Hindi Vocal Script */}
+        {/* Section 1: 30-Second Devanagari Hindi Vocal Script — DARK EMERALD WHEN COPIED (all accounts) */}
         <div
-          className={`rounded-xl border p-3.5 sm:p-4 transition-all duration-200 min-w-0 ${
+          className={`rounded-xl border-2 p-3.5 sm:p-4 transition-all duration-200 min-w-0 ${
             card.vocalCopied
-              ? 'bg-gradient-to-br from-emerald-50 via-green-50/80 to-teal-50/70 border-emerald-300 shadow-inner'
-              : theme.vocalTint
+              ? 'bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 border-emerald-950 shadow-md shadow-emerald-950/20'
+              : `${theme.vocalTint} border`
           }`}
         >
           <div className="flex items-center justify-between gap-2 mb-2.5 min-w-0">
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold tracking-wide min-w-0 ${
-                card.vocalCopied ? 'text-emerald-800' : theme.vocalLabel
+                card.vocalCopied ? 'text-emerald-200' : theme.vocalLabel
               }`}
             >
               <Mic className="w-3.5 h-3.5 shrink-0" />
@@ -289,15 +366,15 @@ export const ScriptCardItem = memo(function ScriptCardItem({
             <button
               type="button"
               onClick={() => onCopyVocal(card)}
-              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95 ${
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-extrabold rounded-lg cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95 ${
                 card.vocalCopied
-                  ? 'bg-gradient-to-r from-emerald-600 to-green-600 text-white shadow-sm shadow-emerald-600/25 hover:from-emerald-700 hover:to-green-700'
+                  ? 'bg-white text-emerald-950 border border-emerald-200 shadow-sm hover:bg-emerald-50'
                   : theme.vocalBtn
               }`}
             >
               {card.vocalCopied ? (
                 <>
-                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <Check className="w-3.5 h-3.5 shrink-0 text-emerald-700 stroke-[3]" />
                   Vocal Copied
                 </>
               ) : (
@@ -310,25 +387,25 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           </div>
           <p
             className={`font-hindi text-[14.5px] sm:text-[15.5px] leading-[1.78] sm:leading-[1.82] font-medium break-words ${
-              card.vocalCopied ? 'text-emerald-950' : 'text-slate-800'
+              card.vocalCopied ? 'text-white' : 'text-slate-800'
             }`}
           >
             {card.vocalScript}
           </p>
         </div>
 
-        {/* Section 2: SEO Title + Exactly 2 Trending Hashtags */}
+        {/* Section 2: SEO Title + Exactly 2 Trending Hashtags — DARK SLATE-EMERALD WHEN COPIED (all accounts) */}
         <div
-          className={`rounded-xl border p-3.5 transition-all duration-200 min-w-0 ${
+          className={`rounded-xl border-2 p-3.5 transition-all duration-200 min-w-0 ${
             card.titleCopied
-              ? 'bg-gradient-to-br from-emerald-50 via-green-50/80 to-teal-50/70 border-emerald-300 shadow-inner'
-              : theme.titleTint
+              ? 'bg-gradient-to-br from-slate-950 via-emerald-950 to-teal-950 border-emerald-950 shadow-md shadow-emerald-950/20'
+              : `${theme.titleTint} border`
           }`}
         >
           <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold tracking-wide min-w-0 ${
-                card.titleCopied ? 'text-emerald-800' : theme.titleLabel
+                card.titleCopied ? 'text-emerald-200' : theme.titleLabel
               }`}
             >
               <Type className="w-3.5 h-3.5 shrink-0" />
@@ -337,15 +414,15 @@ export const ScriptCardItem = memo(function ScriptCardItem({
             <button
               type="button"
               onClick={() => onCopyTitle(card)}
-              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95 ${
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-extrabold rounded-lg cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95 ${
                 card.titleCopied
-                  ? 'bg-gradient-to-r from-emerald-600 to-green-600 text-white shadow-sm shadow-emerald-600/25 hover:from-emerald-700 hover:to-green-700'
+                  ? 'bg-white text-emerald-950 border border-emerald-200 shadow-sm hover:bg-emerald-50'
                   : theme.titleBtn
               }`}
             >
               {card.titleCopied ? (
                 <>
-                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <Check className="w-3.5 h-3.5 shrink-0 text-emerald-700 stroke-[3]" />
                   Title Copied
                 </>
               ) : (
@@ -358,13 +435,13 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           </div>
           <p
             className={`text-[13.5px] sm:text-sm font-semibold leading-snug break-words ${
-              card.titleCopied ? 'text-emerald-950' : 'text-slate-900'
+              card.titleCopied ? 'text-white' : 'text-slate-900'
             }`}
           >
             {card.title}{' '}
             <span
               className={`font-mono text-xs font-semibold break-all ${
-                card.titleCopied ? 'text-emerald-800' : theme.hashtagText
+                card.titleCopied ? 'text-emerald-300' : theme.hashtagText
               }`}
             >
               {card.hashtags[0]} {card.hashtags[1]}
@@ -372,7 +449,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           </p>
         </div>
 
-        {/* Lazy video preview drawer */}
+        {/* Video preview drawer (works from local IndexedDB OR synced Cloudinary HTTPS URL on Mobile!) */}
         {hasVideo && showPlayer && previewUrl && (
           <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-950 shadow-inner">
             <video
@@ -380,20 +457,38 @@ export const ScriptCardItem = memo(function ScriptCardItem({
               controls
               playsInline
               preload="metadata"
-              className="w-full max-h-56 object-contain bg-slate-950"
+              className="w-full max-h-64 object-contain bg-slate-950"
             />
             <button
               type="button"
               onClick={() => setShowPlayer(false)}
               aria-label="Hide video preview"
-              className="absolute top-2 right-2 p-1.5 rounded-full bg-slate-900/75 text-white hover:bg-slate-900 cursor-pointer"
+              className="absolute top-2 right-2 p-1.5 rounded-full bg-slate-900/80 text-white hover:bg-slate-900 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Section 3: Local Video & Meta Publishing Bar */}
+        {hasVideo && showPlayer && !previewUrl && previewMissing && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-start justify-between gap-2">
+            <span className="leading-relaxed">
+              This video was saved on another device&apos;s local storage only. Add{' '}
+              <strong>Cloudinary Cloud Name &amp; Upload Preset</strong> in Meta Settings and click{' '}
+              <strong>Sync to Cloud</strong> on that device so it plays on mobile too.
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPlayer(false)}
+              className="p-1 text-amber-800 hover:bg-amber-100 rounded cursor-pointer shrink-0"
+              aria-label="Close message"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Section 3: Video (Local + Cloud Sync) & Meta / Instagram Publishing Bar */}
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 pt-2 mt-auto border-t border-slate-100 min-w-0">
           <div className="flex items-center flex-wrap gap-1.5 sm:gap-2 min-w-0">
             <input
@@ -415,7 +510,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
               ) : (
                 <Upload className="w-3.5 h-3.5 shrink-0 text-blue-600" />
               )}
-              {hasVideo ? 'Replace Video' : 'Upload Video'}
+              {uploading ? 'Uploading...' : hasVideo ? 'Replace Video' : 'Upload Video'}
             </button>
 
             {hasVideo && (
@@ -434,6 +529,23 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                   {showPlayer ? 'Hide' : 'Preview'}
                 </button>
 
+                {!hasCloudVideo && cloudinaryConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncCloudClick()}
+                    disabled={syncingCloud}
+                    title="Upload local video to Cloudinary so it shows on mobile & all devices"
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 text-xs font-bold text-sky-800 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
+                  >
+                    {syncingCloud ? (
+                      <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                    ) : (
+                      <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    {syncingCloud ? 'Syncing...' : 'Sync Cloud'}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => void onDownloadVideo(card)}
@@ -446,7 +558,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                 <button
                   type="button"
                   onClick={() => void onRemoveVideo(card)}
-                  title="Remove attached video from IndexedDB"
+                  title="Remove attached video from this card & Cloudinary"
                   aria-label="Remove attached video"
                   className="p-2 sm:p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors shrink-0"
                 >
@@ -473,7 +585,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                     ? '1-Click Direct Instagram Reel Publish (auto caption + auto-delete from Cloudinary + move to Deleted tab)'
                     : 'Share video & auto-copied caption to Instagram (moves card to Deleted & cleans Cloudinary)'
                 }
-                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 via-pink-500 to-purple-600 hover:from-amber-600 hover:via-pink-600 hover:to-purple-700 rounded-lg shadow-sm shadow-pink-500/25 transition-all whitespace-nowrap cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 via-pink-500 to-purple-600 hover:from-amber-600 hover:via-pink-600 hover:to-purple-700 rounded-lg shadow-sm shadow-pink-500/25 transition-all whitespace-nowrap cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
               >
                 {sharingIg ? (
                   <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
@@ -495,7 +607,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                   ? 'Configure Meta Business Suite credentials first'
                   : 'Publish Reel to Facebook & Instagram'
               }
-              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer active:scale-95 ${theme.publishBtn}`}
+              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer active:scale-95 ${theme.publishBtn}`}
             >
               <Send className="w-3.5 h-3.5 shrink-0" />
               <span className="sm:hidden">Publish</span>

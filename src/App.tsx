@@ -43,6 +43,7 @@ import {
   cloudDocToCardPatch,
   deleteAccountFromCloud,
   deleteCardStateFromCloud,
+  mergeCloudCardIntoLocal,
   mergeLocalDataIntoCloud,
   pushAccountToCloud,
   pushCardStateToCloud,
@@ -158,6 +159,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const mergedForUidRef = useRef<string | null>(null);
+  const pendingCardSyncRef = useRef<Map<string, number>>(new Map());
   const accountsRef = useRef<BrandAccount[]>(accounts);
   const overridesRef = useRef<StoredCardOverrides>(overrides);
 
@@ -324,19 +326,38 @@ export default function App() {
     const unsubCards = onSnapshot(
       cardsQuery,
       (snapshot) => {
-        const cloudOverrides: StoredCardOverrides = {};
+        const cloudOverrides: Array<{
+          accId: string;
+          cardId: string;
+          patch: CardStatePatch;
+          hasPendingWrites: boolean;
+        }> = [];
         snapshot.forEach((docSnap) => {
           const raw = docSnap.data() as Record<string, unknown>;
           const accId = typeof raw.accountId === 'string' ? raw.accountId : '';
           const cardId = typeof raw.cardId === 'string' ? raw.cardId : docSnap.id;
           if (!accId || !cardId) return;
-          if (!cloudOverrides[accId]) cloudOverrides[accId] = {};
-          cloudOverrides[accId][cardId] = cloudDocToCardPatch(raw);
+          cloudOverrides.push({
+            accId,
+            cardId,
+            patch: cloudDocToCardPatch(raw),
+            hasPendingWrites: docSnap.metadata.hasPendingWrites,
+          });
         });
         setOverrides((prev) => {
           const merged: StoredCardOverrides = { ...prev };
-          for (const [accId, cloudCardMap] of Object.entries(cloudOverrides)) {
-            merged[accId] = { ...(prev[accId] || {}), ...cloudCardMap };
+          const now = Date.now();
+          for (const entry of cloudOverrides) {
+            const pendingTs = pendingCardSyncRef.current.get(entry.cardId);
+            const isPendingLocal =
+              entry.hasPendingWrites || (pendingTs !== undefined && now - pendingTs < 4000);
+            const accMap = merged[entry.accId] ? { ...merged[entry.accId] } : {};
+            accMap[entry.cardId] = mergeCloudCardIntoLocal(
+              accMap[entry.cardId],
+              entry.patch,
+              isPendingLocal
+            );
+            merged[entry.accId] = accMap;
           }
           return merged;
         });
@@ -424,7 +445,7 @@ export default function App() {
       const c = mergedCards[i];
       if (c.status === 'active') activeCount++;
       else archiveCount++;
-      if (c.videoFileName) videoCount++;
+      if (c.videoFileName || c.videoPublicUrl) videoCount++;
       if (c.publishedAt) publishedCount++;
     }
     const progressPct =
@@ -449,7 +470,7 @@ export default function App() {
       if (filterMode === 'partial') {
         if (!(card.vocalCopied !== card.titleCopied)) return false;
       } else if (filterMode === 'has_video') {
-        if (!card.videoFileName) return false;
+        if (!card.videoFileName && !card.videoPublicUrl) return false;
       } else if (filterMode === 'published') {
         if (!card.publishedAt) return false;
       } else if (filterMode === 'completed_only') {
@@ -485,12 +506,25 @@ export default function App() {
 
   const updateCard = useCallback(
     (accountId: string, cardId: string, patch: CardStatePatch) => {
+      const writeTs = Date.now();
+      pendingCardSyncRef.current.set(cardId, writeTs);
       setOverrides((prev) => mergeCardPatch(prev, accountId, cardId, patch));
       if (authUid) {
         setSyncStatus('syncing');
         void pushCardStateToCloud(authUid, accountId, cardId, patch)
-          .then(() => setSyncStatus('synced'))
-          .catch(() => setSyncStatus('error'));
+          .then(() => {
+            setSyncStatus('synced');
+          })
+          .catch(() => {
+            setSyncStatus('error');
+          })
+          .finally(() => {
+            window.setTimeout(() => {
+              if (pendingCardSyncRef.current.get(cardId) === writeTs) {
+                pendingCardSyncRef.current.delete(cardId);
+              }
+            }, 2500);
+          });
       }
     },
     [authUid]
@@ -529,7 +563,6 @@ export default function App() {
 
   const handleCopyVocal = useCallback(
     (card: ScriptCard) => {
-      void copyTextToClipboard(card.vocalScript);
       const now = Date.now();
       const willComplete = card.titleCopied && card.status === 'active';
       const patch: CardStatePatch = {
@@ -537,20 +570,18 @@ export default function App() {
         vocalCopiedAt: now,
         ...(willComplete ? { status: 'completed', completedAt: now } : {}),
       };
+      // Lock state immediately BEFORE async clipboard call so UI always turns dark reliably
       updateCard(card.accountId, card.id, patch);
+      void copyTextToClipboard(card.vocalScript);
 
       if (willComplete) {
         void cleanupCardCloudinary(card, 'card completed');
         addToast(
-          `Card #${String(card.index).padStart(3, '0')} moved to Completed / Deleted folder.`,
-          'success',
-          () => {
-            updateCard(card.accountId, card.id, { status: 'active', completedAt: undefined });
-          },
-          'Undo'
+          `Card #${String(card.index).padStart(3, '0')} moved to Deleted tab. (Undo only from Deleted tab)`,
+          'success'
         );
       } else {
-        addToast(`Vocal copied for Card #${String(card.index).padStart(3, '0')}.`, 'success');
+        addToast(`Vocal copied & locked for Card #${String(card.index).padStart(3, '0')}.`, 'success');
       }
     },
     [updateCard, cleanupCardCloudinary, addToast]
@@ -559,7 +590,6 @@ export default function App() {
   const handleCopyTitle = useCallback(
     (card: ScriptCard) => {
       const fullTitle = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`.trim();
-      void copyTextToClipboard(fullTitle);
       const now = Date.now();
       const willComplete = card.vocalCopied && card.status === 'active';
       const patch: CardStatePatch = {
@@ -567,20 +597,18 @@ export default function App() {
         titleCopiedAt: now,
         ...(willComplete ? { status: 'completed', completedAt: now } : {}),
       };
+      // Lock state immediately BEFORE async clipboard call so UI always turns dark reliably
       updateCard(card.accountId, card.id, patch);
+      void copyTextToClipboard(fullTitle);
 
       if (willComplete) {
         void cleanupCardCloudinary(card, 'card completed');
         addToast(
-          `Card #${String(card.index).padStart(3, '0')} moved to Completed / Deleted folder.`,
-          'success',
-          () => {
-            updateCard(card.accountId, card.id, { status: 'active', completedAt: undefined });
-          },
-          'Undo'
+          `Card #${String(card.index).padStart(3, '0')} moved to Deleted tab. (Undo only from Deleted tab)`,
+          'success'
         );
       } else {
-        addToast(`Title & 2 hashtags copied for Card #${String(card.index).padStart(3, '0')}.`, 'success');
+        addToast(`Title & hashtags copied & locked for Card #${String(card.index).padStart(3, '0')}.`, 'success');
       }
     },
     [updateCard, cleanupCardCloudinary, addToast]
@@ -618,8 +646,9 @@ export default function App() {
           videoUploadedAt: Date.now(),
         };
 
-        // Auto-upload to this account's Cloudinary when configured
+        // Auto-upload to this account's Cloudinary when configured so video shows on MOBILE & all devices
         if (activeAccount && canUploadToCloudinary(activeAccount.metaSettings)) {
+          addToast('Uploading video to cloud so it syncs to mobile & all devices…', 'info');
           try {
             const uploaded = await uploadVideoToCloudinary({
               blob: file,
@@ -634,8 +663,8 @@ export default function App() {
             basePatch.cloudinaryDeletedAt = undefined;
           } catch (cloudErr) {
             addToast(
-              `Saved locally, but Cloudinary upload failed: ${
-                cloudErr instanceof Error ? cloudErr.message : 'Check preset'
+              `Saved locally only. Cloud upload failed: ${
+                cloudErr instanceof Error ? cloudErr.message : 'Check Cloudinary preset'
               }`,
               'error'
             );
@@ -646,17 +675,70 @@ export default function App() {
         await refreshStorageStats();
         addToast(
           basePatch.cloudinaryPublicId
-            ? `Video saved locally & uploaded to Cloudinary (auto-deletes after publish/done).`
+            ? 'Video synced to Cloud! Now visible on mobile & all devices.'
             : syncedFolder
-            ? `Saved video locally & synced to folder "${folderHandle?.name}".`
-            : `Video saved locally (${formatBytes(file.size)}).`,
-          'success'
+            ? `Saved locally & synced to folder "${folderHandle?.name}". Add Cloudinary in Meta Settings for mobile sync.`
+            : `Saved on this device only (${formatBytes(file.size)}). Add Cloudinary in Meta Settings so it shows on mobile.`,
+          basePatch.cloudinaryPublicId ? 'success' : 'info'
         );
       } catch (err) {
         addToast(err instanceof Error ? err.message : 'Failed to store video locally.', 'error');
       }
     },
     [activeAccount, folderHandle, updateCard, refreshStorageStats, addToast]
+  );
+
+  const handleSyncCardVideoToCloud = useCallback(
+    async (card: ScriptCard) => {
+      if (!activeAccount || !canUploadToCloudinary(activeAccount.metaSettings)) {
+        addToast('Add Cloudinary Cloud Name & Upload Preset in Meta Settings first.', 'info');
+        if (activeAccount) setMetaModalAccount(activeAccount);
+        return;
+      }
+      try {
+        const record = await getVideoBlob(card.id);
+        let blob: Blob | null = record?.blob || null;
+        let fileName =
+          record?.fileName || card.videoFileName || `${slugifyFilename(card.title, card.index)}.mp4`;
+
+        if (!blob && folderHandle && card.videoFileName) {
+          const fromFolder = await readVideoFromLinkedFolder(folderHandle, card.videoFileName);
+          if (fromFolder) {
+            blob = fromFolder;
+            fileName = fromFolder.name;
+          }
+        }
+
+        if (!blob) {
+          addToast('Local video file is on the other device. Open that device and tap Sync Cloud.', 'error');
+          return;
+        }
+
+        addToast(`Syncing Card #${String(card.index).padStart(3, '0')} video to cloud…`, 'info');
+        const uploaded = await uploadVideoToCloudinary({
+          blob,
+          fileName,
+          cloudName: activeAccount.metaSettings.cloudinaryCloudName,
+          uploadPreset: activeAccount.metaSettings.cloudinaryUploadPreset,
+          folder: `reelflow/${activeAccount.id}`,
+        });
+
+        updateCard(card.accountId, card.id, {
+          videoFileName: fileName,
+          videoMimeType: blob.type || 'video/mp4',
+          videoSizeBytes: blob.size,
+          videoUploadedAt: Date.now(),
+          videoPublicUrl: uploaded.secureUrl,
+          cloudinaryPublicId: uploaded.publicId,
+          cloudinaryCloudName: uploaded.cloudName,
+          cloudinaryDeletedAt: undefined,
+        });
+        addToast('Video synced to Cloud! Now visible & playable on mobile.', 'success');
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : 'Cloud sync failed.', 'error');
+      }
+    },
+    [activeAccount, folderHandle, updateCard, addToast]
   );
 
   const handleDownloadVideo = useCallback(
@@ -675,8 +757,38 @@ export default function App() {
           }
         }
 
+        // Cross-device fallback: download synced Cloudinary video on mobile / other devices
+        if (!blob && card.videoPublicUrl && card.videoPublicUrl.startsWith('http')) {
+          try {
+            const res = await fetch(card.videoPublicUrl);
+            if (res.ok) {
+              blob = await res.blob();
+            }
+          } catch {
+            // fallback to direct Cloudinary attachment link below
+          }
+          if (!blob) {
+            const attachUrl = card.videoPublicUrl.includes('/video/upload/')
+              ? card.videoPublicUrl.replace('/video/upload/', '/video/upload/fl_attachment/')
+              : card.videoPublicUrl;
+            const a = document.createElement('a');
+            a.href = attachUrl;
+            a.download = fileName;
+            a.rel = 'noreferrer';
+            a.target = '_blank';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            addToast(`Opening download for ${fileName}`, 'info');
+            return;
+          }
+        }
+
         if (!blob) {
-          addToast('Local video file not found. Please re-upload it.', 'error');
+          addToast(
+            'Video is saved locally on another device. Configure Cloudinary & tap Sync Cloud to download on mobile.',
+            'error'
+          );
           return;
         }
 
@@ -690,7 +802,7 @@ export default function App() {
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         addToast(`Downloading ${fileName}`, 'info');
       } catch {
-        addToast('Unable to download video from local storage.', 'error');
+        addToast('Unable to download video.', 'error');
       }
     },
     [folderHandle, addToast]
@@ -773,6 +885,70 @@ export default function App() {
       }
     },
     [cleanupCardCloudinary, updateCard, addToast]
+  );
+
+  const tryNativeVideoShare = useCallback(
+    async (card: ScriptCard, caption: string): Promise<boolean> => {
+      if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+        return false;
+      }
+      try {
+        const record = await getVideoBlob(card.id);
+        let blob: Blob | null = record?.blob || null;
+        let fileName =
+          record?.fileName || card.videoFileName || `${slugifyFilename(card.title, card.index)}.mp4`;
+
+        if (!blob && folderHandle && card.videoFileName) {
+          const fromFolder = await readVideoFromLinkedFolder(folderHandle, card.videoFileName);
+          if (fromFolder) {
+            blob = fromFolder;
+            fileName = fromFolder.name;
+          }
+        }
+
+        // Cross-device mobile share: fetch the synced Cloudinary video so mobile can share Desktop's video directly!
+        if (!blob && card.videoPublicUrl && card.videoPublicUrl.startsWith('http')) {
+          try {
+            const res = await fetch(card.videoPublicUrl);
+            if (res.ok) {
+              blob = await res.blob();
+            }
+          } catch {
+            // fallback to sharing modal / caption + URL below
+          }
+        }
+
+        if (blob) {
+          const videoFile = new File([blob], fileName, {
+            type: blob.type || card.videoMimeType || 'video/mp4',
+          });
+          const canShareFiles =
+            typeof navigator.canShare === 'function' ? navigator.canShare({ files: [videoFile] }) : false;
+
+          if (canShareFiles) {
+            try {
+              await navigator.share({
+                files: [videoFile],
+                title: card.title,
+                text: caption,
+              });
+              await finalizeInstagramSharedCard(card, { shouldForceDeleteCloud: true });
+              return true;
+            } catch (shareErr) {
+              if ((shareErr as { name?: string })?.name === 'AbortError') {
+                addToast('Instagram share cancelled. Video & card kept safe.', 'info');
+                return true;
+              }
+            }
+          }
+        }
+
+        return false;
+      } catch {
+        return false;
+      }
+    },
+    [folderHandle, finalizeInstagramSharedCard, addToast]
   );
 
   const handleShareToInstagram = useCallback(
@@ -921,54 +1097,17 @@ export default function App() {
         }
       }
 
-      // Path 2: Meta API not configured yet -> Copy caption + Native Web Share Sheet (Mobile/PWA) or Desktop modal
+      // Path 2: Meta API not configured yet -> Copy caption + Native Web Share Sheet (works for local OR synced Cloud videos!)
       await copyTextToClipboard(caption);
 
-      try {
-        const record = await getVideoBlob(card.id);
-        let blob: Blob | null = record?.blob || null;
-        let fileName =
-          record?.fileName || card.videoFileName || `${slugifyFilename(card.title, card.index)}.mp4`;
+      const sharedNatively = await tryNativeVideoShare(card, caption);
+      if (sharedNatively) return;
 
-        if (!blob && folderHandle && card.videoFileName) {
-          const fromFolder = await readVideoFromLinkedFolder(folderHandle, card.videoFileName);
-          if (fromFolder) {
-            blob = fromFolder;
-            fileName = fromFolder.name;
-          }
-        }
-
-        if (blob && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-          const videoFile = new File([blob], fileName, { type: blob.type || 'video/mp4' });
-          const canShareFiles =
-            typeof navigator.canShare === 'function' ? navigator.canShare({ files: [videoFile] }) : false;
-
-          if (canShareFiles) {
-            try {
-              await navigator.share({
-                files: [videoFile],
-                title: card.title,
-                text: caption,
-              });
-              await finalizeInstagramSharedCard(card, { shouldForceDeleteCloud: true });
-              return;
-            } catch (shareErr) {
-              if ((shareErr as { name?: string })?.name === 'AbortError') {
-                addToast('Instagram share cancelled. Video & card kept safe.', 'info');
-                return;
-              }
-            }
-          }
-        }
-      } catch {
-        // fall through to desktop modal below
-      }
-
-      // Desktop fallback: caption already copied, never delete before user confirms share
+      // Fallback modal (with IG App link, IG Web link, Download, Copy Video Link & Delete confirm)
       setIgShareCard(card);
-      addToast('Title & 2 hashtags copied! Share from the modal below.', 'info');
+      addToast('Title & 2 hashtags copied! Use Instagram link below to share.', 'info');
     },
-    [activeAccount, folderHandle, updateCard, finalizeInstagramSharedCard, addToast]
+    [activeAccount, updateCard, finalizeInstagramSharedCard, tryNativeVideoShare, addToast]
   );
 
   const handleConfirmInstagramShared = useCallback(
@@ -996,16 +1135,11 @@ export default function App() {
 
   const handleDeleteOrArchive = useCallback(
     (card: ScriptCard) => {
-      const prevStatus = card.status;
       updateCard(card.accountId, card.id, { status: 'deleted', deletedAt: Date.now() });
       void cleanupCardCloudinary(card, 'card moved to deleted folder');
       addToast(
-        `Card #${String(card.index).padStart(3, '0')} moved to Completed / Deleted folder.`,
-        'info',
-        () => {
-          updateCard(card.accountId, card.id, { status: prevStatus, deletedAt: undefined });
-        },
-        'Undo'
+        `Card #${String(card.index).padStart(3, '0')} moved to Deleted tab. (Undo only from Deleted tab)`,
+        'info'
       );
     },
     [updateCard, cleanupCardCloudinary, addToast]
@@ -1015,10 +1149,14 @@ export default function App() {
     (card: ScriptCard) => {
       updateCard(card.accountId, card.id, {
         status: 'active',
+        vocalCopied: false,
+        titleCopied: false,
+        vocalCopiedAt: undefined,
+        titleCopiedAt: undefined,
         completedAt: undefined,
         deletedAt: undefined,
       });
-      addToast(`Card #${String(card.index).padStart(3, '0')} restored to Active Cards.`, 'success');
+      addToast(`Card #${String(card.index).padStart(3, '0')} undone & restored to Active Cards.`, 'success');
     },
     [updateCard, addToast]
   );
@@ -1073,18 +1211,20 @@ export default function App() {
   };
 
   const handleSaveMetaSettings = (accountId: string, settings: MetaSettings) => {
-    let updatedAccount: BrandAccount | null = null;
+    const existingAccount = accountsRef.current.find((acc) => acc.id === accountId);
+    const updatedAccount: BrandAccount | null = existingAccount
+      ? { ...existingAccount, metaSettings: settings }
+      : null;
     setAccounts((prev) =>
-      prev.map((acc) => {
-        if (acc.id !== accountId) return acc;
-        updatedAccount = { ...acc, metaSettings: settings };
-        return updatedAccount;
-      })
+      prev.map((acc) => (acc.id === accountId ? { ...acc, metaSettings: settings } : acc))
     );
     if (authUid && updatedAccount) {
-      void pushAccountToCloud(authUid, updatedAccount).catch(() => setSyncStatus('error'));
+      setSyncStatus('syncing');
+      void pushAccountToCloud(authUid, updatedAccount)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'));
     }
-    addToast('Meta & Cloudinary settings saved.', 'success');
+    addToast('Meta & Cloudinary settings saved & synced to cloud.', 'success');
   };
 
   const handleSaveEditedCard = (
@@ -1653,9 +1793,13 @@ export default function App() {
                 isArchiveView={subTab === 'archive'}
                 metaConfigured={metaConfigured}
                 instagramReady={instagramReady}
+                cloudinaryConfigured={Boolean(
+                  activeAccount && canUploadToCloudinary(activeAccount.metaSettings)
+                )}
                 onCopyVocal={handleCopyVocal}
                 onCopyTitle={handleCopyTitle}
                 onUploadVideo={handleUploadVideo}
+                onSyncVideoToCloud={handleSyncCardVideoToCloud}
                 onDownloadVideo={handleDownloadVideo}
                 onRemoveVideo={handleRemoveVideo}
                 onShareInstagram={handleShareToInstagram}
@@ -1804,7 +1948,33 @@ export default function App() {
           await copyTextToClipboard(text);
           addToast('Title & 2 hashtags copied to clipboard.', 'success');
         }}
+        onCopyVideoLink={async (url) => {
+          await copyTextToClipboard(url);
+          addToast('Cloud video link copied to clipboard.', 'success');
+        }}
         onDownloadVideo={handleDownloadVideo}
+        onNativeShare={async (card) => {
+          const caption = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`.trim();
+          const ok = await tryNativeVideoShare(card, caption);
+          if (ok) {
+            setIgShareCard(null);
+            return;
+          }
+          if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+            try {
+              await navigator.share({
+                title: card.title,
+                text: caption,
+                ...(card.videoPublicUrl ? { url: card.videoPublicUrl } : {}),
+              });
+              addToast('Shared link & caption! Tap "Share Done" to move card to Deleted.', 'info');
+            } catch (shareErr) {
+              if ((shareErr as { name?: string })?.name !== 'AbortError') {
+                addToast('Copy caption & tap Open IG App to share.', 'info');
+              }
+            }
+          }
+        }}
         onConfirmShared={handleConfirmInstagramShared}
         onOpenMetaSettings={() => {
           if (activeAccount) setMetaModalAccount(activeAccount);
