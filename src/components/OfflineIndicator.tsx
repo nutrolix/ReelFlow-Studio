@@ -8,7 +8,7 @@ export function OfflineIndicator() {
 
   return (
     <div
-      className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg"
+      className="fixed bottom-20 md:bottom-4 left-3 right-3 md:right-auto md:left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg"
       role="status"
       aria-live="polite"
     >

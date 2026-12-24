@@ -8,6 +8,13 @@
 }
 
 @layer base {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
   html {
     font-family: var(--font-sans);
     background-color: #f8fafc;

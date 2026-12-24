@@ -20,17 +20,41 @@ import {
   Settings2,
   Trash2,
   Upload,
+  User as UserIcon,
 } from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { AddAccountModal } from './components/AddAccountModal';
+import { BrandSwipeTabs } from './components/BrandSwipeTabs';
+import { CloudSyncButton } from './components/CloudSyncButton';
 import { EditCardModal } from './components/EditCardModal';
 import { InstagramShareModal } from './components/InstagramShareModal';
 import { MetaSettingsModal } from './components/MetaSettingsModal';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ProfileModal } from './components/ProfileModal';
 import { PublishModal } from './components/PublishModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScriptCardItem } from './components/ScriptCardItem';
 import { ToastStack } from './components/ToastStack';
 import { getBrandTheme } from './lib/brandTheme';
+import {
+  cloudDocToBrandAccount,
+  cloudDocToCardPatch,
+  deleteAccountFromCloud,
+  deleteCardStateFromCloud,
+  mergeLocalDataIntoCloud,
+  pushAccountToCloud,
+  pushCardStateToCloud,
+} from './lib/cloudSync';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  signInWithGoogle,
+  signOutGoogle,
+} from './lib/firebase';
 import {
   canUploadToCloudinary,
   deleteVideoFromCloudinary,
@@ -122,10 +146,20 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState(1);
 
   const [showAddAccount, setShowAddAccount] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [metaModalAccount, setMetaModalAccount] = useState<BrandAccount | null>(null);
   const [editingCard, setEditingCard] = useState<ScriptCard | null>(null);
   const [publishingCard, setPublishingCard] = useState<ScriptCard | null>(null);
   const [igShareCard, setIgShareCard] = useState<ScriptCard | null>(null);
+
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const mergedForUidRef = useRef<string | null>(null);
+  const accountsRef = useRef<BrandAccount[]>(accounts);
+  const overridesRef = useRef<StoredCardOverrides>(overrides);
 
   const [storageInfo, setStorageInfo] = useState<StorageUsageInfo>({
     videoCount: 0,
@@ -137,6 +171,14 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    accountsRef.current = accounts;
+  }, [accounts]);
+
+  useEffect(() => {
+    overridesRef.current = overrides;
+  }, [overrides]);
 
   const addToast = useCallback(
     (
@@ -181,6 +223,168 @@ export default function App() {
   useEffect(() => {
     saveOverrides(overrides);
   }, [overrides]);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (!user) {
+        mergedForUidRef.current = null;
+        setSyncStatus('idle');
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Smart one-time local->cloud merge & real-time Firestore listeners once signed in
+  const authUid = authUser?.uid || null;
+  useEffect(() => {
+    if (!authReady || !authUid) return;
+
+    let cancelled = false;
+    setSyncStatus('syncing');
+
+    const runMerge = async () => {
+      if (mergedForUidRef.current === authUid) return;
+      mergedForUidRef.current = authUid;
+      try {
+        const res = await mergeLocalDataIntoCloud(
+          authUid,
+          accountsRef.current,
+          overridesRef.current
+        );
+        if (!cancelled && (res.uploadedAccounts > 0 || res.uploadedCards > 0)) {
+          addToast(
+            `Cloud sync complete: merged ${res.uploadedCards} card update(s) & ${res.uploadedAccounts} account(s).`,
+            'success'
+          );
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setSyncStatus('error');
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.includes('Quota exceeded')) {
+            addToast('Firebase daily quota exceeded. Resets at midnight Pacific.', 'error');
+          } else {
+            addToast('Cloud merge failed. Check your connection or sign in again.', 'error');
+          }
+        }
+      }
+    };
+
+    void runMerge();
+
+    const accountsPath = `users/${authUid}/accounts`;
+    const accountsQuery = query(
+      collection(db, 'users', authUid, 'accounts'),
+      where('ownerId', '==', authUid),
+      limit(50)
+    );
+    const unsubAccounts = onSnapshot(
+      accountsQuery,
+      (snapshot) => {
+        if (snapshot.empty) return;
+        const cloudMap = new Map<string, BrandAccount>();
+        snapshot.forEach((docSnap) => {
+          const parsed = cloudDocToBrandAccount(docSnap.data() as Record<string, unknown>);
+          if (parsed.id) cloudMap.set(parsed.id, parsed);
+        });
+        setAccounts((prev) => {
+          const next: BrandAccount[] = [];
+          const seen = new Set<string>();
+          for (const localAcc of prev) {
+            const cloudAcc = cloudMap.get(localAcc.id);
+            next.push(cloudAcc || localAcc);
+            seen.add(localAcc.id);
+          }
+          for (const [id, cloudAcc] of cloudMap.entries()) {
+            if (!seen.has(id)) next.push(cloudAcc);
+          }
+          return next;
+        });
+        setSyncStatus('synced');
+      },
+      (error) => {
+        setSyncStatus('error');
+        try {
+          handleFirestoreError(error, OperationType.LIST, accountsPath);
+        } catch {
+          // logged by handleFirestoreError
+        }
+      }
+    );
+
+    const cardsPath = `users/${authUid}/cardStates`;
+    const cardsQuery = query(
+      collection(db, 'users', authUid, 'cardStates'),
+      where('ownerId', '==', authUid),
+      limit(1500)
+    );
+    const unsubCards = onSnapshot(
+      cardsQuery,
+      (snapshot) => {
+        const cloudOverrides: StoredCardOverrides = {};
+        snapshot.forEach((docSnap) => {
+          const raw = docSnap.data() as Record<string, unknown>;
+          const accId = typeof raw.accountId === 'string' ? raw.accountId : '';
+          const cardId = typeof raw.cardId === 'string' ? raw.cardId : docSnap.id;
+          if (!accId || !cardId) return;
+          if (!cloudOverrides[accId]) cloudOverrides[accId] = {};
+          cloudOverrides[accId][cardId] = cloudDocToCardPatch(raw);
+        });
+        setOverrides((prev) => {
+          const merged: StoredCardOverrides = { ...prev };
+          for (const [accId, cloudCardMap] of Object.entries(cloudOverrides)) {
+            merged[accId] = { ...(prev[accId] || {}), ...cloudCardMap };
+          }
+          return merged;
+        });
+        setSyncStatus('synced');
+      },
+      (error) => {
+        setSyncStatus('error');
+        try {
+          handleFirestoreError(error, OperationType.LIST, cardsPath);
+        } catch {
+          // logged by handleFirestoreError
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubAccounts();
+      unsubCards();
+    };
+  }, [authReady, authUid, addToast]);
+
+  const handleCloudSignIn = useCallback(async () => {
+    try {
+      setSyncStatus('syncing');
+      const user = await signInWithGoogle();
+      addToast(`Signed in as ${user.email || 'Google user'}. Syncing across devices…`, 'success');
+    } catch (err) {
+      setSyncStatus('idle');
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      addToast(
+        err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.',
+        'error'
+      );
+    }
+  }, [addToast]);
+
+  const handleCloudSignOut = useCallback(async () => {
+    try {
+      await signOutGoogle();
+      addToast('Signed out of cloud sync. Local data stays safe on this device.', 'info');
+    } catch {
+      addToast('Could not sign out right now.', 'error');
+    }
+  }, [addToast]);
 
   const activeAccount = useMemo(() => {
     return accounts.find((a) => a.id === activeAccountId) || accounts[0];
@@ -282,8 +486,14 @@ export default function App() {
   const updateCard = useCallback(
     (accountId: string, cardId: string, patch: CardStatePatch) => {
       setOverrides((prev) => mergeCardPatch(prev, accountId, cardId, patch));
+      if (authUid) {
+        setSyncStatus('syncing');
+        void pushCardStateToCloud(authUid, accountId, cardId, patch)
+          .then(() => setSyncStatus('synced'))
+          .catch(() => setSyncStatus('error'));
+      }
     },
-    []
+    [authUid]
   );
 
   // Auto-delete a card's video from Cloudinary if enabled (or forced) and present
@@ -822,13 +1032,19 @@ export default function App() {
         delete accountMap[card.id];
         return { ...prev, [card.accountId]: accountMap };
       });
+      if (authUid) {
+        void deleteCardStateFromCloud(authUid, card.id).catch(() => setSyncStatus('error'));
+      }
       addToast(`Cleared saved state & video for Card #${String(card.index).padStart(3, '0')}.`, 'info');
     },
-    [cleanupCardCloudinary, refreshStorageStats, addToast]
+    [authUid, cleanupCardCloudinary, refreshStorageStats, addToast]
   );
 
   const handleCreateAccount = (newAccount: BrandAccount) => {
     setAccounts((prev) => [...prev, newAccount]);
+    if (authUid) {
+      void pushAccountToCloud(authUid, newAccount).catch(() => setSyncStatus('error'));
+    }
     setActiveAccountId(newAccount.id);
     setSubTab('active');
     setSearchQuery('');
@@ -838,6 +1054,9 @@ export default function App() {
 
   const handleDeleteCustomAccount = (account: BrandAccount) => {
     if (account.isDefault) return;
+    if (authUid) {
+      void deleteAccountFromCloud(authUid, account.id).catch(() => setSyncStatus('error'));
+    }
     setAccounts((prev) => {
       const next = prev.filter((a) => a.id !== account.id);
       if (activeAccountId === account.id && next[0]) {
@@ -854,10 +1073,18 @@ export default function App() {
   };
 
   const handleSaveMetaSettings = (accountId: string, settings: MetaSettings) => {
+    let updatedAccount: BrandAccount | null = null;
     setAccounts((prev) =>
-      prev.map((acc) => (acc.id === accountId ? { ...acc, metaSettings: settings } : acc))
+      prev.map((acc) => {
+        if (acc.id !== accountId) return acc;
+        updatedAccount = { ...acc, metaSettings: settings };
+        return updatedAccount;
+      })
     );
-    addToast('Meta Business Suite settings saved locally.', 'success');
+    if (authUid && updatedAccount) {
+      void pushAccountToCloud(authUid, updatedAccount).catch(() => setSyncStatus('error'));
+    }
+    addToast('Meta & Cloudinary settings saved.', 'success');
   };
 
   const handleSaveEditedCard = (
@@ -1016,6 +1243,12 @@ export default function App() {
       const parsed = parseBackupJson(text);
       setAccounts(parsed.accounts);
       setOverrides(parsed.overrides);
+      if (authUid) {
+        setSyncStatus('syncing');
+        void mergeLocalDataIntoCloud(authUid, parsed.accounts, parsed.overrides)
+          .then(() => setSyncStatus('synced'))
+          .catch(() => setSyncStatus('error'));
+      }
       if (!parsed.accounts.some((a) => a.id === activeAccountId)) {
         setActiveAccountId(parsed.accounts[0].id);
       }
@@ -1038,74 +1271,113 @@ export default function App() {
     return arr;
   }, [safePage, totalPages]);
 
+  const handleSwipeTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [role="tablist"], video')) return;
+    const t = e.touches[0];
+    if (t) touchStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleSwipeTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || accounts.length < 2) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) < 75 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
+    const currentIdx = accounts.findIndex((a) => a.id === activeAccount?.id);
+    if (currentIdx === -1) return;
+    const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
+    if (nextIdx >= 0 && nextIdx < accounts.length) {
+      setActiveAccountId(accounts[nextIdx].id);
+      setFilterMode('all');
+    }
+  };
+
   return (
     <div
-      className={`min-h-screen bg-gradient-to-br ${theme.canvasTint} text-slate-900 flex flex-col transition-colors duration-300`}
+      className={`min-h-screen w-full max-w-full overflow-x-clip bg-gradient-to-br ${theme.canvasTint} text-slate-900 flex flex-col transition-colors duration-300`}
     >
-      {/* Colourful Frosted Sticky Top Bar — 3 crisp zones */}
-      <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-xl border-b border-white/80 shadow-xs">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
-          {/* Zone 1: Vibrant Gradient Wordmark */}
-          <span className="font-display font-extrabold text-lg tracking-tight bg-gradient-to-r from-blue-600 via-violet-600 to-fuchsia-600 bg-clip-text text-transparent whitespace-nowrap shrink-0">
+      {/* Clean Frosted Sticky Top Bar — Wordmark left, My Profile right (NO Add Account button in header) */}
+      <header className="sticky top-0 z-30 w-full bg-white/90 backdrop-blur-xl border-b border-slate-200/70 shadow-xs">
+        <div className="max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+          {/* Left: Vibrant Gradient Wordmark */}
+          <span className="font-display font-extrabold text-[17px] sm:text-lg tracking-tight bg-gradient-to-r from-blue-600 via-violet-600 to-fuchsia-600 bg-clip-text text-transparent truncate min-w-0">
             ReelFlow Studio
           </span>
 
-          {/* Zone 2: Colourful Brand Account Tabs */}
-          <nav
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 py-1"
-            aria-label="Brand Accounts"
-          >
-            {accounts.map((acc) => {
-              const isActive = acc.id === activeAccount?.id;
-              const accTheme = getBrandTheme(acc);
-              return (
-                <button
-                  key={acc.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveAccountId(acc.id);
-                    setFilterMode('all');
-                  }}
-                  className={`px-4 py-2 text-sm font-semibold rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-all duration-150 ${
-                    isActive
-                      ? accTheme.tabActive
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/90'
-                  }`}
-                >
-                  {acc.name}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Zone 3: Install App & Add Account */}
+          {/* Right: Desktop Cloud Sync + PWA Install + My Profile button (all screens) */}
           <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton />
+            <div className="hidden md:flex items-center gap-2">
+              <CloudSyncButton
+                user={authUser}
+                authReady={authReady}
+                syncStatus={syncStatus}
+                onSignIn={() => void handleCloudSignIn()}
+                onSignOut={() => void handleCloudSignOut()}
+              />
+              <PWAInstallButton />
+            </div>
+
             <button
               type="button"
-              onClick={() => setShowAddAccount(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-slate-900 via-indigo-900 to-slate-900 rounded-xl hover:from-indigo-700 hover:to-violet-700 shadow-sm cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95"
+              onClick={() => setShowProfile(true)}
+              aria-label="Open My Profile"
+              className="relative inline-flex items-center gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-bold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-full shadow-xs cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95"
             >
-              <Plus className="w-3.5 h-3.5" />
-              Add Account
+              {authUser?.photoURL ? (
+                <img
+                  src={authUser.photoURL}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="w-5 h-5 rounded-full object-cover shrink-0"
+                />
+              ) : (
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gradient-to-br from-blue-600 to-violet-600 text-white shrink-0">
+                  <UserIcon className="w-3 h-3" />
+                </span>
+              )}
+              <span>My Profile</span>
+              {authUser && (
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    syncStatus === 'error' ? 'bg-rose-500' : 'bg-emerald-500'
+                  }`}
+                />
+              )}
             </button>
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
+      {/* Main Content — supports left/right screen swipe on mobile to switch brands */}
+      <main
+        onTouchStart={handleSwipeTouchStart}
+        onTouchEnd={handleSwipeTouchEnd}
+        className="flex-1 max-w-[1440px] w-full min-w-0 mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-24 md:pb-8 space-y-3 sm:space-y-4"
+      >
+        {/* Colourful Swipeable Brand Tabs (TaskBill · MotionFly Ai · Fixfly) */}
+        <BrandSwipeTabs
+          accounts={accounts}
+          activeAccountId={activeAccount?.id || ''}
+          onSelect={(id) => {
+            setActiveAccountId(id);
+            setFilterMode('all');
+          }}
+        />
         {/* Slim Colourful Brand Strip */}
         {activeAccount && (
           <section
-            className={`relative overflow-hidden rounded-2xl ${theme.heroGradient} ${theme.heroShadow} text-white px-4 sm:px-5 py-3`}
+            className={`relative w-full max-w-full min-w-0 overflow-hidden rounded-2xl ${theme.heroGradient} ${theme.heroShadow} text-white px-3.5 sm:px-5 py-3`}
           >
             <div className="pointer-events-none absolute -top-14 -right-10 w-44 h-44 rounded-full bg-white/15 blur-2xl" />
 
-            <div className="relative flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+            <div className="relative flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5 min-w-0">
               {/* Left: Brand name, website, compact inline counts & tiny progress bar */}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
-                <h1 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-white whitespace-nowrap">
+              <div className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-3 gap-y-1 min-w-0">
+                <h1 className="font-display text-base sm:text-xl font-extrabold tracking-tight text-white truncate max-w-full">
                   {activeAccount.name}
                 </h1>
                 <a
@@ -1116,25 +1388,25 @@ export default function App() {
                   }
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-white/90 hover:text-white underline underline-offset-2 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-semibold text-white/90 hover:text-white underline underline-offset-2 truncate max-w-full"
                 >
-                  {activeAccount.website}
-                  <ExternalLink className="w-3 h-3" />
+                  <span className="truncate">{activeAccount.website}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
                 </a>
                 {!activeAccount.isDefault && (
                   <button
                     type="button"
                     onClick={() => handleDeleteCustomAccount(activeAccount)}
-                    className="inline-flex items-center gap-1 text-xs text-white/80 hover:text-white underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs text-white/80 hover:text-white underline cursor-pointer shrink-0"
                   >
-                    <Trash2 className="w-3 h-3" />
+                    <Trash2 className="w-3 h-3 shrink-0" />
                     Remove
                   </button>
                 )}
 
                 <span className="hidden sm:inline text-white/40" aria-hidden="true">|</span>
 
-                <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-xs text-white/90 font-medium tabular-nums">
+                <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-white/95 font-medium tabular-nums w-full sm:w-auto">
                   <span>{counts.activeCount} active</span>
                   <span aria-hidden="true">·</span>
                   <span>{counts.archiveCount} done</span>
@@ -1144,8 +1416,8 @@ export default function App() {
                   <span>{counts.publishedCount} published</span>
                 </div>
 
-                <div className="hidden md:flex items-center gap-2 ml-1">
-                  <div className="w-20 h-1.5 rounded-full bg-white/25 overflow-hidden">
+                <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-1">
+                  <div className="flex-1 sm:flex-none sm:w-20 h-1.5 rounded-full bg-white/25 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${theme.progressBar}`}
                       style={{
@@ -1159,8 +1431,8 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right: Crisp single-row utility controls */}
-              <div className="flex items-center flex-wrap xl:flex-nowrap gap-1.5 shrink-0">
+              {/* Right: Desktop utility controls (on mobile, tucked cleanly inside My Profile + Bottom Bar) */}
+              <div className="hidden sm:flex items-center flex-wrap xl:flex-nowrap gap-1.5 shrink-0">
                 <div
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-white bg-white/15 border border-white/25 rounded-lg font-mono tabular-nums whitespace-nowrap"
                   title={
@@ -1169,7 +1441,7 @@ export default function App() {
                       : `Local IndexedDB usage: ${formatBytes(storageInfo.videoBytes)} across ${storageInfo.videoCount} videos`
                   }
                 >
-                  <HardDrive className="w-3 h-3" />
+                  <HardDrive className="w-3 h-3 shrink-0" />
                   <span>
                     {formatBytes(storageInfo.videoBytes)} · {storageInfo.videoCount} vid
                   </span>
@@ -1184,7 +1456,7 @@ export default function App() {
                       : 'bg-white/15 border-white/25 text-white hover:bg-white/25'
                   }`}
                 >
-                  <FolderOpen className="w-3.5 h-3.5" />
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0" />
                   {folderHandle ? `Folder: ${folderHandle.name}` : 'Link Folder'}
                 </button>
 
@@ -1193,24 +1465,26 @@ export default function App() {
                   onClick={handleExportBackup}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-white/15 border border-white/25 rounded-lg hover:bg-white/25 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5 shrink-0" />
                   Export
                 </button>
 
-                <input
-                  ref={backupInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={(e) => void handleImportBackup(e)}
-                  className="hidden"
-                />
                 <button
                   type="button"
                   onClick={() => backupInputRef.current?.click()}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-white/15 border border-white/25 rounded-lg hover:bg-white/25 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <Upload className="w-3.5 h-3.5" />
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
                   Import
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAddAccount(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-white/15 border border-white/25 rounded-lg hover:bg-white/25 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  Add Brand
                 </button>
 
                 <button
@@ -1218,7 +1492,7 @@ export default function App() {
                   onClick={() => setMetaModalAccount(activeAccount)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer transition-all whitespace-nowrap active:scale-95 ${theme.metaBtn}`}
                 >
-                  <Settings2 className="w-3.5 h-3.5" />
+                  <Settings2 className="w-3.5 h-3.5 shrink-0" />
                   {metaConfigured ? 'Meta Ready' : 'Meta Auto-Post'}
                 </button>
               </div>
@@ -1226,22 +1500,31 @@ export default function App() {
           </section>
         )}
 
+        {/* Hidden backup file input shared by banner and Profile modal */}
+        <input
+          ref={backupInputRef}
+          type="file"
+          accept="application/json,.json"
+          onChange={(e) => void handleImportBackup(e)}
+          className="hidden"
+        />
+
         {/* Sub-Tabs + Search + Filter Toolbar */}
-        <section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white/85 backdrop-blur-md p-3 rounded-2xl border border-white shadow-sm">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start">
+        <section className="w-full max-w-full min-w-0 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 bg-white/90 backdrop-blur-md p-2.5 sm:p-3 rounded-2xl border border-white shadow-sm">
+          <div className="grid grid-cols-2 md:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full md:w-auto">
             <button
               type="button"
               onClick={() => {
                 setSubTab('active');
                 setFilterMode('all');
               }}
-              className={`px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all whitespace-nowrap tabular-nums ${
+              className={`px-2.5 sm:px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all truncate tabular-nums ${
                 subTab === 'active'
                   ? theme.tabActive
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Active Cards ({counts.activeCount})
+              Active ({counts.activeCount})
             </button>
             <button
               type="button"
@@ -1249,26 +1532,29 @@ export default function App() {
                 setSubTab('archive');
                 setFilterMode('all');
               }}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all whitespace-nowrap tabular-nums ${
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all truncate tabular-nums ${
                 subTab === 'archive'
                   ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Archive className="w-3.5 h-3.5" />
-              Completed / Deleted ({counts.archiveCount})
+              <Archive className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                <span className="sm:hidden">Deleted ({counts.archiveCount})</span>
+                <span className="hidden sm:inline">Completed / Deleted ({counts.archiveCount})</span>
+              </span>
             </button>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 md:max-w-xl justify-end">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-2.5 w-full md:flex-1 md:max-w-xl justify-end min-w-0">
+            <div className="relative flex-1 min-w-0 w-full">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search हिंदी script, title, hashtag, or #042..."
-                className="w-full pl-10 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 focus:bg-white transition-colors"
+                placeholder="Search हिंदी script, #042..."
+                className="w-full min-w-0 pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 focus:bg-white transition-colors"
               />
             </div>
 
@@ -1276,7 +1562,7 @@ export default function App() {
               value={filterMode}
               onChange={(e) => setFilterMode(e.target.value)}
               aria-label="Filter cards"
-              className="px-3.5 py-2 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 focus:bg-white cursor-pointer shrink-0 font-hindi"
+              className="w-full sm:w-auto min-w-0 px-3 py-2 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 focus:bg-white cursor-pointer shrink-0 font-hindi"
             >
               <option value="all">All Cards</option>
               {subTab === 'active' && <option value="partial">Half Copied (1 of 2)</option>}
@@ -1296,30 +1582,36 @@ export default function App() {
         </section>
 
         {/* Top Compact Range Summary & Page Switcher */}
-        <div className="flex items-center justify-between text-xs text-slate-600 font-medium tabular-nums px-1">
-          <span>
-            Showing {startItem}–{endItem} of {filteredCards.length} cards
-            {filteredCards.length > 0 && ` · Page ${safePage} of ${totalPages}`}
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-600 font-medium tabular-nums px-0.5 min-w-0">
+          <span className="truncate">
+            <span className="sm:hidden">
+              {startItem}–{endItem} / {filteredCards.length}
+              {filteredCards.length > 0 && ` · P${safePage}/${totalPages}`}
+            </span>
+            <span className="hidden sm:inline">
+              Showing {startItem}–{endItem} of {filteredCards.length} cards
+              {filteredCards.length > 0 && ` · Page ${safePage} of ${totalPages}`}
+            </span>
           </span>
           {totalPages > 1 && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={safePage === 1}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="inline-flex items-center gap-0.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
+                <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
                 Prev
               </button>
               <button
                 type="button"
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 disabled={safePage === totalPages}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="inline-flex items-center gap-0.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 Next
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
               </button>
             </div>
           )}
@@ -1382,7 +1674,7 @@ export default function App() {
         {totalPages > 1 && (
           <nav
             aria-label="Pagination"
-            className="flex items-center justify-center gap-1.5 pt-4 pb-8"
+            className="flex flex-wrap items-center justify-center gap-1.5 pt-3 pb-4"
           >
             <button
               type="button"
@@ -1517,6 +1809,50 @@ export default function App() {
         onOpenMetaSettings={() => {
           if (activeAccount) setMetaModalAccount(activeAccount);
         }}
+      />
+
+      <ProfileModal
+        open={showProfile}
+        onClose={() => setShowProfile(false)}
+        user={authUser}
+        authReady={authReady}
+        syncStatus={syncStatus}
+        activeBrandName={activeAccount?.name || 'Brand'}
+        accountCount={accounts.length}
+        storageInfo={storageInfo}
+        folderName={folderHandle?.name || null}
+        onSignIn={() => void handleCloudSignIn()}
+        onSignOut={() => void handleCloudSignOut()}
+        onAddAccount={() => setShowAddAccount(true)}
+        onOpenMetaSettings={() => {
+          if (activeAccount) setMetaModalAccount(activeAccount);
+        }}
+        onLinkFolder={() => void handleLinkLocalFolder()}
+        onExportBackup={handleExportBackup}
+        onImportBackupClick={() => backupInputRef.current?.click()}
+      />
+
+      <MobileBottomNav
+        subTab={subTab}
+        archiveCount={counts.archiveCount}
+        metaConfigured={metaConfigured}
+        authUser={authUser}
+        activeTabGradient={theme.heroGradient}
+        onSelectActive={() => {
+          setSubTab('active');
+          setFilterMode('all');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onSelectArchive={() => {
+          setSubTab('archive');
+          setFilterMode('all');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onAddBrand={() => setShowAddAccount(true)}
+        onOpenMeta={() => {
+          if (activeAccount) setMetaModalAccount(activeAccount);
+        }}
+        onOpenProfile={() => setShowProfile(true)}
       />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />

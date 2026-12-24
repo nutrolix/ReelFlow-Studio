@@ -1,0 +1,223 @@
+{
+  "entities": {
+    "BrandAccount": {
+      "title": "BrandAccount",
+      "description": "A user-owned brand workspace with its script metadata and per-brand Meta/Cloudinary settings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "targetAudience": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Up to 30 concise brand talking points."
+        },
+        "defaultHashtags": {
+          "type": "array",
+          "description": "Up to 10 default hashtags."
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "clientCreatedAt": {
+          "type": "number"
+        },
+        "metaSettings": {
+          "type": "object",
+          "description": "Per-brand Meta Graph API and Cloudinary settings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "website",
+        "description",
+        "targetAudience",
+        "keyPoints",
+        "defaultHashtags",
+        "accentColor",
+        "clientCreatedAt",
+        "metaSettings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CardState": {
+      "title": "CardState",
+      "description": "Synced override state for a single script card (copy state, archive/deleted status, edits, video metadata, and publish metadata).",
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed", "deleted"]
+        },
+        "vocalCopied": {
+          "type": "boolean"
+        },
+        "titleCopied": {
+          "type": "boolean"
+        },
+        "vocalScript": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "hashtags": {
+          "type": "array",
+          "description": "Pair of hashtags for the reel."
+        },
+        "wordCount": {
+          "type": "number"
+        },
+        "estimatedSeconds": {
+          "type": "number"
+        },
+        "vocalCopiedAt": {
+          "type": "number"
+        },
+        "titleCopiedAt": {
+          "type": "number"
+        },
+        "completedAt": {
+          "type": "number"
+        },
+        "deletedAt": {
+          "type": "number"
+        },
+        "videoFileName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "videoMimeType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "videoSizeBytes": {
+          "type": "number"
+        },
+        "videoUploadedAt": {
+          "type": "number"
+        },
+        "videoPublicUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "cloudinaryPublicId": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "cloudinaryCloudName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "cloudinaryDeletedAt": {
+          "type": "number"
+        },
+        "scheduledDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "publishedAt": {
+          "type": "number"
+        },
+        "publishedPlatforms": {
+          "type": "array",
+          "description": "Up to 5 platform names."
+        },
+        "publishedPostIds": {
+          "type": "object",
+          "description": "Map of platform name to published post ID."
+        },
+        "aiEnhanced": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "cardId",
+        "accountId",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/BrandAccount" },
+      "description": "Per-user brand accounts and their Meta/Cloudinary settings."
+    },
+    "/users/{userId}/cardStates/{cardId}": {
+      "schema": { "$ref": "#/entities/CardState" },
+      "description": "Per-user modified card overrides synced in real time across devices and PWA."
+    }
+  }
+}

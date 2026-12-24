@@ -1,0 +1,287 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isValidMetaSettings(ms) {
+      return ms is map
+        && ms.keys().hasOnly([
+          'facebookPageId',
+          'instagramBusinessId',
+          'accessToken',
+          'publicVideoBaseUrl',
+          'cloudinaryCloudName',
+          'cloudinaryUploadPreset',
+          'cloudinaryApiKey',
+          'cloudinaryApiSecret',
+          'autoDeleteFromCloudinary',
+          'autoPublishEnabled',
+          'dailyPostTimeIst',
+          'targetPlatforms'
+        ])
+        && isOptionalString(ms, 'facebookPageId', 80)
+        && isOptionalString(ms, 'instagramBusinessId', 80)
+        && isOptionalString(ms, 'accessToken', 2000)
+        && isOptionalString(ms, 'publicVideoBaseUrl', 500)
+        && isOptionalString(ms, 'cloudinaryCloudName', 100)
+        && isOptionalString(ms, 'cloudinaryUploadPreset', 120)
+        && isOptionalString(ms, 'cloudinaryApiKey', 120)
+        && isOptionalString(ms, 'cloudinaryApiSecret', 200)
+        && isOptionalBool(ms, 'autoDeleteFromCloudinary')
+        && isOptionalBool(ms, 'autoPublishEnabled')
+        && isOptionalString(ms, 'dailyPostTimeIst', 20)
+        && (!('targetPlatforms' in ms) || (ms.targetPlatforms in ['both', 'facebook', 'instagram']));
+    }
+
+    function isValidBrandAccount(data, userId, accountId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'website',
+          'description',
+          'targetAudience',
+          'keyPoints',
+          'defaultHashtags',
+          'accentColor',
+          'clientCreatedAt',
+          'metaSettings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'website',
+          'description',
+          'targetAudience',
+          'keyPoints',
+          'defaultHashtags',
+          'accentColor',
+          'isDefault',
+          'clientCreatedAt',
+          'metaSettings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == accountId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.website is string && data.website.size() <= 200
+        && data.description is string && data.description.size() <= 1200
+        && data.targetAudience is string && data.targetAudience.size() <= 500
+        && data.keyPoints is list && data.keyPoints.size() <= 30
+        && (data.keyPoints.size() == 0 || data.keyPoints[0] is string)
+        && data.defaultHashtags is list && data.defaultHashtags.size() <= 10
+        && (data.defaultHashtags.size() == 0 || data.defaultHashtags[0] is string)
+        && data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 20
+        && isOptionalBool(data, 'isDefault')
+        && data.clientCreatedAt is number
+        && isValidMetaSettings(data.metaSettings)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCardState(data, userId, cardId) {
+      return data.keys().hasAll([
+          'cardId',
+          'accountId',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cardId',
+          'accountId',
+          'ownerId',
+          'status',
+          'vocalCopied',
+          'titleCopied',
+          'vocalScript',
+          'title',
+          'hashtags',
+          'wordCount',
+          'estimatedSeconds',
+          'vocalCopiedAt',
+          'titleCopiedAt',
+          'completedAt',
+          'deletedAt',
+          'videoFileName',
+          'videoMimeType',
+          'videoSizeBytes',
+          'videoUploadedAt',
+          'videoPublicUrl',
+          'cloudinaryPublicId',
+          'cloudinaryCloudName',
+          'cloudinaryDeletedAt',
+          'scheduledDate',
+          'publishedAt',
+          'publishedPlatforms',
+          'publishedPostIds',
+          'aiEnhanced',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.cardId is string && data.cardId == cardId && isValidId(data.cardId)
+        && data.accountId is string && isValidId(data.accountId) && data.accountId.size() <= 80
+        && data.ownerId is string && data.ownerId == userId
+        && (!('status' in data) || (data.status in ['active', 'completed', 'deleted']))
+        && isOptionalBool(data, 'vocalCopied')
+        && isOptionalBool(data, 'titleCopied')
+        && isOptionalString(data, 'vocalScript', 4000)
+        && isOptionalString(data, 'title', 300)
+        && (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() == 2 && data.hashtags[0] is string && data.hashtags[1] is string))
+        && isOptionalNumber(data, 'wordCount')
+        && isOptionalNumber(data, 'estimatedSeconds')
+        && isOptionalNumber(data, 'vocalCopiedAt')
+        && isOptionalNumber(data, 'titleCopiedAt')
+        && isOptionalNumber(data, 'completedAt')
+        && isOptionalNumber(data, 'deletedAt')
+        && isOptionalString(data, 'videoFileName', 240)
+        && isOptionalString(data, 'videoMimeType', 80)
+        && isOptionalNumber(data, 'videoSizeBytes')
+        && isOptionalNumber(data, 'videoUploadedAt')
+        && isOptionalString(data, 'videoPublicUrl', 1000)
+        && isOptionalString(data, 'cloudinaryPublicId', 240)
+        && isOptionalString(data, 'cloudinaryCloudName', 80)
+        && isOptionalNumber(data, 'cloudinaryDeletedAt')
+        && isOptionalString(data, 'scheduledDate', 40)
+        && isOptionalNumber(data, 'publishedAt')
+        && (!('publishedPlatforms' in data) || (data.publishedPlatforms is list && data.publishedPlatforms.size() <= 5 && (data.publishedPlatforms.size() == 0 || data.publishedPlatforms[0] is string)))
+        && (!('publishedPostIds' in data) || (data.publishedPostIds is map && data.publishedPostIds.keys().size() <= 5))
+        && isOptionalBool(data, 'aiEnhanced')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- User-Owned Brand Accounts (contains private Meta/Cloudinary credentials) ---
+    match /users/{userId}/accounts/{accountId} {
+      allow get: if isValidId(userId) && isValidId(accountId) && isVerifiedOwner(userId);
+      allow list: if isValidId(userId) && isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(userId)
+        && isValidId(accountId)
+        && isVerifiedOwner(userId)
+        && isValidBrandAccount(incoming(), userId, accountId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isValidId(accountId)
+        && isVerifiedOwner(userId)
+        && isValidBrandAccount(incoming(), userId, accountId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'website',
+          'description',
+          'targetAudience',
+          'keyPoints',
+          'defaultHashtags',
+          'accentColor',
+          'isDefault',
+          'clientCreatedAt',
+          'metaSettings',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isValidId(accountId) && isVerifiedOwner(userId);
+    }
+
+    // --- User-Owned Synced Card Overrides ---
+    match /users/{userId}/cardStates/{cardId} {
+      allow get: if isValidId(userId) && isValidId(cardId) && isVerifiedOwner(userId);
+      allow list: if isValidId(userId) && isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(userId)
+        && isValidId(cardId)
+        && isVerifiedOwner(userId)
+        && isValidCardState(incoming(), userId, cardId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isValidId(cardId)
+        && isVerifiedOwner(userId)
+        && isValidCardState(incoming(), userId, cardId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().cardId == existing().cardId
+        && incoming().accountId == existing().accountId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'vocalCopied',
+          'titleCopied',
+          'vocalScript',
+          'title',
+          'hashtags',
+          'wordCount',
+          'estimatedSeconds',
+          'vocalCopiedAt',
+          'titleCopiedAt',
+          'completedAt',
+          'deletedAt',
+          'videoFileName',
+          'videoMimeType',
+          'videoSizeBytes',
+          'videoUploadedAt',
+          'videoPublicUrl',
+          'cloudinaryPublicId',
+          'cloudinaryCloudName',
+          'cloudinaryDeletedAt',
+          'scheduledDate',
+          'publishedAt',
+          'publishedPlatforms',
+          'publishedPostIds',
+          'aiEnhanced',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isValidId(cardId) && isVerifiedOwner(userId);
+    }
+  }
+}
