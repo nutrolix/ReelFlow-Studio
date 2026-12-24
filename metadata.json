@@ -1,0 +1,6 @@
+{
+  "name": "ReelFlow Studio",
+  "description": "Zero-lag multi-brand video script command center managing 500 viral Hindi reel scripts per brand with local IndexedDB video storage and Meta Reels publishing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

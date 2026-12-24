@@ -1,0 +1,455 @@
+import { memo, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  Loader2,
+  Mic,
+  Pencil,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Trash2,
+  Type,
+  Upload,
+  Video,
+  X,
+} from 'lucide-react';
+import type { BrandTheme } from '../lib/brandTheme';
+import { formatBytes, getVideoBlob } from '../lib/videoDb';
+import type { ScriptCard } from '../types';
+
+interface ScriptCardItemProps {
+  card: ScriptCard;
+  theme: BrandTheme;
+  isArchiveView: boolean;
+  metaConfigured: boolean;
+  onCopyVocal: (card: ScriptCard) => void;
+  onCopyTitle: (card: ScriptCard) => void;
+  onUploadVideo: (card: ScriptCard, file: File) => Promise<void>;
+  onDownloadVideo: (card: ScriptCard) => Promise<void>;
+  onRemoveVideo: (card: ScriptCard) => Promise<void>;
+  onOpenPublish: (card: ScriptCard) => void;
+  onOpenEdit: (card: ScriptCard) => void;
+  onGenerateAiVariation: (card: ScriptCard) => Promise<void>;
+  onDeleteOrArchive: (card: ScriptCard) => void;
+  onRestore: (card: ScriptCard) => void;
+  onPermanentDelete: (card: ScriptCard) => void;
+}
+
+export const ScriptCardItem = memo(function ScriptCardItem({
+  card,
+  theme,
+  isArchiveView,
+  metaConfigured,
+  onCopyVocal,
+  onCopyTitle,
+  onUploadVideo,
+  onDownloadVideo,
+  onRemoveVideo,
+  onOpenPublish,
+  onOpenEdit,
+  onGenerateAiVariation,
+  onDeleteOrArchive,
+  onRestore,
+  onPermanentDelete,
+}: ScriptCardItemProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [generatingAi, setGeneratingAi] = useState(false);
+  const [showPlayer, setShowPlayer] = useState(false);
+
+  const hasVideo = Boolean(card.videoFileName);
+  const canPublish = hasVideo && metaConfigured;
+  const bothCopied = card.vocalCopied && card.titleCopied;
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  const handleTogglePreview = async () => {
+    if (showPlayer) {
+      setShowPlayer(false);
+      return;
+    }
+    if (!previewUrl) {
+      setLoadingPreview(true);
+      try {
+        const record = await getVideoBlob(card.id);
+        if (record?.blob) {
+          setPreviewUrl(URL.createObjectURL(record.blob));
+        }
+      } finally {
+        setLoadingPreview(false);
+      }
+    }
+    setShowPlayer(true);
+  };
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    setUploading(true);
+    try {
+      await onUploadVideo(card, file);
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+      setPreviewUrl(URL.createObjectURL(file));
+      setShowPlayer(true);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleAiClick = async () => {
+    setGeneratingAi(true);
+    try {
+      await onGenerateAiVariation(card);
+    } finally {
+      setGeneratingAi(false);
+    }
+  };
+
+  const statusText =
+    card.status === 'completed'
+      ? 'Completed'
+      : card.status === 'deleted'
+      ? 'Deleted'
+      : card.publishedAt
+      ? `Published (${(card.publishedPlatforms || []).join(' & ') || 'Meta'})`
+      : null;
+
+  return (
+    <article
+      className={`group relative overflow-hidden bg-white border rounded-2xl shadow-sm hover:shadow-xl transition-all duration-200 hover:-translate-y-0.5 flex flex-col ${
+        bothCopied
+          ? 'border-emerald-300 shadow-emerald-500/10'
+          : `border-slate-200/90 ${theme.cardHoverBorder}`
+      }`}
+    >
+      {/* Stylish top brand gradient accent ribbon */}
+      <div
+        className={`h-1.5 w-full ${
+          bothCopied ? 'bg-gradient-to-r from-emerald-500 via-green-400 to-teal-500' : theme.cardTopBar
+        }`}
+      />
+
+      <div className="p-5 flex flex-col gap-4 flex-1">
+        {/* Clean card metadata line + stylish utility icon controls */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-xs text-slate-500 min-w-0">
+            <span className={`font-mono font-bold tabular-nums text-[13px] ${bothCopied ? 'text-emerald-700' : theme.indexText}`}>
+              #{String(card.index).padStart(3, '0')}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className={`font-hindi font-semibold truncate ${bothCopied ? 'text-emerald-700' : theme.angleText}`}>
+              {card.angle}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums font-medium">{card.wordCount} शब्द</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums font-medium">~{card.estimatedSeconds}s</span>
+            {card.aiEnhanced && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-fuchsia-700 font-semibold">AI Fresh</span>
+              </>
+            )}
+            {statusText && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  className={`font-semibold ${
+                    card.status === 'deleted' ? 'text-rose-600' : 'text-emerald-700'
+                  }`}
+                >
+                  {statusText}
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {!isArchiveView && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleAiClick()}
+                  disabled={generatingAi}
+                  title="Generate fresh AI Devanagari script"
+                  aria-label="Generate fresh AI Devanagari script"
+                  className="p-1.5 rounded-lg text-violet-500 hover:text-white hover:bg-gradient-to-r hover:from-violet-600 hover:to-fuchsia-600 cursor-pointer transition-all disabled:opacity-50"
+                >
+                  {generatingAi ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenEdit(card)}
+                  title="Edit card script and title"
+                  aria-label="Edit card script and title"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer transition-colors"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteOrArchive(card)}
+                  title="Move to Completed / Deleted folder"
+                  aria-label="Move to Completed / Deleted folder"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+            {isArchiveView && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onRestore(card)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Restore
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPermanentDelete(card)}
+                  title="Permanently delete overrides and video"
+                  aria-label="Permanent delete"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 rounded-lg cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Section 1: 30-Second Devanagari Hindi Vocal Script */}
+        <div
+          className={`rounded-xl border p-4 transition-all duration-200 ${
+            card.vocalCopied
+              ? 'bg-gradient-to-br from-emerald-50 via-green-50/80 to-teal-50/70 border-emerald-300 shadow-inner'
+              : theme.vocalTint
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3 mb-2.5">
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-bold tracking-wide ${
+                card.vocalCopied ? 'text-emerald-800' : theme.vocalLabel
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              30 सेकंड वॉयस-ओवर स्क्रिप्ट (देवनागरी हिंदी)
+            </span>
+            <button
+              type="button"
+              onClick={() => onCopyVocal(card)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95 ${
+                card.vocalCopied
+                  ? 'bg-gradient-to-r from-emerald-600 to-green-600 text-white shadow-sm shadow-emerald-600/25 hover:from-emerald-700 hover:to-green-700'
+                  : theme.vocalBtn
+              }`}
+            >
+              {card.vocalCopied ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  Vocal Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy Vocal
+                </>
+              )}
+            </button>
+          </div>
+          <p
+            className={`font-hindi text-[15.5px] leading-[1.82] font-medium ${
+              card.vocalCopied ? 'text-emerald-950' : 'text-slate-800'
+            }`}
+          >
+            {card.vocalScript}
+          </p>
+        </div>
+
+        {/* Section 2: SEO Title + Exactly 2 Trending Hashtags */}
+        <div
+          className={`rounded-xl border p-3.5 transition-all duration-200 ${
+            card.titleCopied
+              ? 'bg-gradient-to-br from-emerald-50 via-green-50/80 to-teal-50/70 border-emerald-300 shadow-inner'
+              : theme.titleTint
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-bold tracking-wide ${
+                card.titleCopied ? 'text-emerald-800' : theme.titleLabel
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              SEO Title &amp; 2 Hashtags
+            </span>
+            <button
+              type="button"
+              onClick={() => onCopyTitle(card)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95 ${
+                card.titleCopied
+                  ? 'bg-gradient-to-r from-emerald-600 to-green-600 text-white shadow-sm shadow-emerald-600/25 hover:from-emerald-700 hover:to-green-700'
+                  : theme.titleBtn
+              }`}
+            >
+              {card.titleCopied ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  Title Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy Title
+                </>
+              )}
+            </button>
+          </div>
+          <p
+            className={`text-sm font-semibold leading-snug ${
+              card.titleCopied ? 'text-emerald-950' : 'text-slate-900'
+            }`}
+          >
+            {card.title}{' '}
+            <span
+              className={`font-mono text-xs font-semibold ${
+                card.titleCopied ? 'text-emerald-800' : theme.hashtagText
+              }`}
+            >
+              {card.hashtags[0]} {card.hashtags[1]}
+            </span>
+          </p>
+        </div>
+
+        {/* Lazy video preview drawer */}
+        {hasVideo && showPlayer && previewUrl && (
+          <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-950 shadow-inner">
+            <video
+              src={previewUrl}
+              controls
+              playsInline
+              preload="metadata"
+              className="w-full max-h-56 object-contain bg-slate-950"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPlayer(false)}
+              aria-label="Hide video preview"
+              className="absolute top-2 right-2 p-1.5 rounded-full bg-slate-900/75 text-white hover:bg-slate-900 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Section 3: Local Video & Meta Publishing Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 mt-auto border-t border-slate-100">
+          <div className="flex items-center flex-wrap gap-2 min-w-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+              onChange={(e) => void handleFileChange(e)}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200/80 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
+            >
+              {uploading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5 text-blue-600" />
+              )}
+              {hasVideo ? 'Replace Video' : 'Upload Video'}
+            </button>
+
+            {hasVideo && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePreview()}
+                  disabled={loadingPreview}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg hover:bg-violet-100 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  {loadingPreview ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Video className="w-3.5 h-3.5" />
+                  )}
+                  {showPlayer ? 'Hide' : 'Preview'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void onDownloadVideo(card)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void onRemoveVideo(card)}
+                  title="Remove attached video from IndexedDB"
+                  aria-label="Remove attached video"
+                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+
+                {card.videoSizeBytes ? (
+                  <span className="text-[11px] font-mono font-medium text-slate-500 tabular-nums">
+                    {formatBytes(card.videoSizeBytes)}
+                  </span>
+                ) : null}
+              </>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenPublish(card)}
+            disabled={!canPublish}
+            title={
+              !hasVideo
+                ? 'Attach a video first to publish'
+                : !metaConfigured
+                ? 'Configure Meta Business Suite credentials first'
+                : 'Publish Reel to Facebook & Instagram'
+            }
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer active:scale-95 ${theme.publishBtn}`}
+          >
+            <Send className="w-3.5 h-3.5" />
+            Publish to FB &amp; IG
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+});
