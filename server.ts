@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
+import http from 'http';
 import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -139,11 +140,12 @@ async function destroyCloudinaryVideo(params: {
   }
 
   const timestamp = Math.floor(Date.now() / 1000);
-  const toSign = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+  const toSign = `invalidate=true&public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
   const signature = crypto.createHash('sha1').update(toSign).digest('hex');
 
   const form = new URLSearchParams({
     public_id: publicId,
+    invalidate: 'true',
     timestamp: String(timestamp),
     api_key: apiKey,
     signature,
@@ -200,7 +202,7 @@ async function publishInstagramReel(params: {
   const containerId = createData.id;
 
   let statusCode = 'IN_PROGRESS';
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; attempt < 10; attempt++) {
     await new Promise((r) => setTimeout(r, 2500));
     const statusUrl = new URL(`${GRAPH_API_BASE}/${containerId}`);
     statusUrl.searchParams.set('fields', 'status_code');
@@ -476,6 +478,108 @@ async function handleMetaPublish(req: Request, res: Response): Promise<void> {
     res.status(500).json({
       success: false,
       error: err instanceof Error ? err.message : 'Unexpected server error while publishing.',
+    });
+  }
+}
+
+async function handleInstagramFinish(req: Request, res: Response): Promise<void> {
+  try {
+    const body = req.body as {
+      instagramBusinessId?: string;
+      accessToken?: string;
+      containerId?: string;
+      cloudinaryDelete?: {
+        enabled?: boolean;
+        cloudName?: string;
+        apiKey?: string;
+        apiSecret?: string;
+        publicId?: string;
+      };
+    };
+
+    const igBusinessId =
+      typeof body.instagramBusinessId === 'string' ? body.instagramBusinessId.trim() : '';
+    const accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
+    const containerId = typeof body.containerId === 'string' ? body.containerId.trim() : '';
+
+    if (!NUMERIC_ID_RE.test(igBusinessId) || !NUMERIC_ID_RE.test(containerId) || !accessToken) {
+      res.status(400).json({
+        success: false,
+        error: 'Valid Instagram Business ID, container ID, and access token are required.',
+      });
+      return;
+    }
+
+    const statusUrl = new URL(`${GRAPH_API_BASE}/${containerId}`);
+    statusUrl.searchParams.set('fields', 'status_code');
+    statusUrl.searchParams.set('access_token', accessToken);
+    const statusRes = await fetch(statusUrl.toString());
+    const statusData = (await statusRes.json()) as {
+      status_code?: string;
+      error?: { message?: string };
+    };
+    if (statusData.error?.message) {
+      res.status(502).json({ success: false, error: statusData.error.message });
+      return;
+    }
+
+    const statusCode = statusData.status_code || 'IN_PROGRESS';
+    if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
+      res.status(502).json({
+        success: false,
+        error: `Instagram video processing returned status: ${statusCode}`,
+      });
+      return;
+    }
+    if (statusCode !== 'FINISHED') {
+      res.json({ success: true, status: 'processing', containerId });
+      return;
+    }
+
+    const publishBody = new URLSearchParams({
+      creation_id: containerId,
+      access_token: accessToken,
+    });
+    const publishRes = await fetch(`${GRAPH_API_BASE}/${igBusinessId}/media_publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: publishBody.toString(),
+    });
+    const publishData = (await publishRes.json()) as { id?: string; error?: { message?: string } };
+    if (!publishRes.ok || !publishData.id) {
+      res.status(502).json({
+        success: false,
+        error: publishData.error?.message || 'Instagram Reels publish step failed.',
+      });
+      return;
+    }
+
+    let cloudinaryDeleted = false;
+    let cloudinaryDeleteError: string | undefined;
+    if (body.cloudinaryDelete?.enabled && body.cloudinaryDelete.publicId) {
+      const del = await destroyCloudinaryVideo({
+        cloudName: body.cloudinaryDelete.cloudName,
+        apiKey: body.cloudinaryDelete.apiKey,
+        apiSecret: body.cloudinaryDelete.apiSecret,
+        publicId: body.cloudinaryDelete.publicId,
+      });
+      cloudinaryDeleted = del.success;
+      if (!del.success) {
+        cloudinaryDeleteError = del.error;
+      }
+    }
+
+    res.json({
+      success: true,
+      status: 'published',
+      id: publishData.id,
+      cloudinaryDeleted,
+      cloudinaryDeleteError,
+    });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to finish Instagram publish.',
     });
   }
 }
@@ -785,6 +889,10 @@ async function startServer(): Promise<void> {
     void handleMetaPublish(req, res);
   });
 
+  app.post('/api/meta/instagram-finish', (req, res) => {
+    void handleInstagramFinish(req, res);
+  });
+
   app.post('/api/queue/sync', (req, res) => {
     handleQueueSync(req, res);
   });
@@ -797,6 +905,8 @@ async function startServer(): Promise<void> {
     void handleCronDailyPublish(req, res);
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
@@ -806,13 +916,16 @@ async function startServer(): Promise<void> {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`ReelFlow Studio listening on http://localhost:${PORT}`);
   });
 }

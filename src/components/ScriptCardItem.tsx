@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Download,
+  Instagram,
   Loader2,
   Mic,
   Pencil,
@@ -24,11 +25,13 @@ interface ScriptCardItemProps {
   theme: BrandTheme;
   isArchiveView: boolean;
   metaConfigured: boolean;
+  instagramReady: boolean;
   onCopyVocal: (card: ScriptCard) => void;
   onCopyTitle: (card: ScriptCard) => void;
   onUploadVideo: (card: ScriptCard, file: File) => Promise<void>;
   onDownloadVideo: (card: ScriptCard) => Promise<void>;
   onRemoveVideo: (card: ScriptCard) => Promise<void>;
+  onShareInstagram: (card: ScriptCard) => Promise<void>;
   onOpenPublish: (card: ScriptCard) => void;
   onOpenEdit: (card: ScriptCard) => void;
   onGenerateAiVariation: (card: ScriptCard) => Promise<void>;
@@ -42,11 +45,13 @@ export const ScriptCardItem = memo(function ScriptCardItem({
   theme,
   isArchiveView,
   metaConfigured,
+  instagramReady,
   onCopyVocal,
   onCopyTitle,
   onUploadVideo,
   onDownloadVideo,
   onRemoveVideo,
+  onShareInstagram,
   onOpenPublish,
   onOpenEdit,
   onGenerateAiVariation,
@@ -58,6 +63,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [sharingIg, setSharingIg] = useState(false);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
 
@@ -115,6 +121,15 @@ export const ScriptCardItem = memo(function ScriptCardItem({
       await onGenerateAiVariation(card);
     } finally {
       setGeneratingAi(false);
+    }
+  };
+
+  const handleShareIgClick = async () => {
+    setSharingIg(true);
+    try {
+      await onShareInstagram(card);
+    } finally {
+      setSharingIg(false);
     }
   };
 
@@ -444,22 +459,45 @@ export const ScriptCardItem = memo(function ScriptCardItem({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenPublish(card)}
-            disabled={!canPublish}
-            title={
-              !hasVideo
-                ? 'Attach a video first to publish'
-                : !metaConfigured
-                ? 'Configure Meta Business Suite credentials first'
-                : 'Publish Reel to Facebook & Instagram'
-            }
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer active:scale-95 ${theme.publishBtn}`}
-          >
-            <Send className="w-3.5 h-3.5" />
-            Publish to FB &amp; IG
-          </button>
+          <div className="flex items-center flex-wrap gap-1.5 shrink-0">
+            {hasVideo && (
+              <button
+                type="button"
+                onClick={() => void handleShareIgClick()}
+                disabled={sharingIg}
+                title={
+                  instagramReady
+                    ? '1-Click Direct Instagram Reel Publish (auto caption + auto-delete from Cloudinary + move to Deleted tab)'
+                    : 'Share video & auto-copied caption to Instagram (moves card to Deleted & cleans Cloudinary)'
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 via-pink-500 to-purple-600 hover:from-amber-600 hover:via-pink-600 hover:to-purple-700 rounded-lg shadow-sm shadow-pink-500/25 transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
+              >
+                {sharingIg ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Instagram className="w-3.5 h-3.5" />
+                )}
+                {sharingIg ? 'Sharing...' : 'Share to IG'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onOpenPublish(card)}
+              disabled={!canPublish}
+              title={
+                !hasVideo
+                  ? 'Attach a video first to publish'
+                  : !metaConfigured
+                  ? 'Configure Meta Business Suite credentials first'
+                  : 'Publish Reel to Facebook & Instagram'
+              }
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer active:scale-95 ${theme.publishBtn}`}
+            >
+              <Send className="w-3.5 h-3.5" />
+              Publish to FB &amp; IG
+            </button>
+          </div>
         </div>
       </div>
     </article>

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { AddAccountModal } from './components/AddAccountModal';
 import { EditCardModal } from './components/EditCardModal';
+import { InstagramShareModal } from './components/InstagramShareModal';
 import { MetaSettingsModal } from './components/MetaSettingsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PublishModal } from './components/PublishModal';
@@ -70,6 +71,7 @@ import {
 import type {
   BrandAccount,
   CardStatePatch,
+  MetaPublishResponse,
   MetaSettings,
   ScriptCard,
   StoredCardOverrides,
@@ -123,6 +125,7 @@ export default function App() {
   const [metaModalAccount, setMetaModalAccount] = useState<BrandAccount | null>(null);
   const [editingCard, setEditingCard] = useState<ScriptCard | null>(null);
   const [publishingCard, setPublishingCard] = useState<ScriptCard | null>(null);
+  const [igShareCard, setIgShareCard] = useState<ScriptCard | null>(null);
 
   const [storageInfo, setStorageInfo] = useState<StorageUsageInfo>({
     videoCount: 0,
@@ -189,6 +192,12 @@ export default function App() {
     if (!activeAccount) return false;
     const ms = activeAccount.metaSettings;
     return Boolean(ms.accessToken && (ms.facebookPageId || ms.instagramBusinessId));
+  }, [activeAccount]);
+
+  const instagramReady = useMemo(() => {
+    if (!activeAccount) return false;
+    const ms = activeAccount.metaSettings;
+    return Boolean(ms.accessToken && ms.instagramBusinessId);
   }, [activeAccount]);
 
   const mergedCards = useMemo(() => {
@@ -277,11 +286,13 @@ export default function App() {
     []
   );
 
-  // Auto-delete a card's video from Cloudinary if enabled and present
+  // Auto-delete a card's video from Cloudinary if enabled (or forced) and present
   const cleanupCardCloudinary = useCallback(
-    async (card: ScriptCard, reasonLabel: string) => {
-      if (!activeAccount || !card.cloudinaryPublicId) return;
-      if (activeAccount.metaSettings.autoDeleteFromCloudinary === false) return;
+    async (card: ScriptCard, reasonLabel: string, force = false): Promise<{ deleted: boolean; error?: string }> => {
+      if (!activeAccount || !card.cloudinaryPublicId) return { deleted: false };
+      if (!force && activeAccount.metaSettings.autoDeleteFromCloudinary === false) {
+        return { deleted: false };
+      }
       const res = await deleteVideoFromCloudinary({
         cloudName: card.cloudinaryCloudName || activeAccount.metaSettings.cloudinaryCloudName,
         apiKey: activeAccount.metaSettings.cloudinaryApiKey,
@@ -295,10 +306,13 @@ export default function App() {
           videoPublicUrl: undefined,
           cloudinaryDeletedAt: Date.now(),
         });
-        addToast(`Video auto-deleted from Cloudinary (${reasonLabel}).`, 'info');
-      } else if (res.error) {
+        addToast(`Video permanently deleted from Cloudinary (${reasonLabel}).`, 'info');
+        return { deleted: true };
+      }
+      if (res.error) {
         addToast(`Cloudinary cleanup skipped: ${res.error}`, 'error');
       }
+      return { deleted: false, error: res.error };
     },
     [activeAccount, updateCard, addToast]
   );
@@ -493,6 +507,265 @@ export default function App() {
       }
     },
     [cleanupCardCloudinary, updateCard, refreshStorageStats, addToast]
+  );
+
+  const finalizeInstagramSharedCard = useCallback(
+    async (
+      card: ScriptCard,
+      opts: {
+        postId?: string;
+        cloudinaryDeleted?: boolean;
+        cloudinaryDeleteError?: string;
+        shouldForceDeleteCloud?: boolean;
+      }
+    ) => {
+      const now = Date.now();
+      let cloudDeleted = Boolean(opts.cloudinaryDeleted);
+      let cloudError = opts.cloudinaryDeleteError;
+
+      if (opts.shouldForceDeleteCloud && card.cloudinaryPublicId && !cloudDeleted) {
+        const del = await cleanupCardCloudinary(card, 'Instagram share', true);
+        cloudDeleted = del.deleted;
+        cloudError = del.error;
+      }
+
+      updateCard(card.accountId, card.id, {
+        status: 'deleted',
+        deletedAt: now,
+        publishedAt: now,
+        publishedPlatforms: ['Instagram'],
+        ...(opts.postId ? { publishedPostIds: { instagram: opts.postId } } : {}),
+        ...(cloudDeleted
+          ? {
+              videoPublicUrl: undefined,
+              cloudinaryPublicId: undefined,
+              cloudinaryCloudName: undefined,
+              cloudinaryDeletedAt: now,
+            }
+          : {}),
+      });
+
+      if (cloudDeleted) {
+        addToast(
+          `Card #${String(card.index).padStart(3, '0')} shared to Instagram, moved to Deleted tab & video permanently deleted from Cloudinary.`,
+          'success'
+        );
+      } else if (cloudError) {
+        addToast(
+          `Card #${String(card.index).padStart(3, '0')} shared & moved to Deleted tab. Cloudinary note: ${cloudError}`,
+          'info'
+        );
+      } else {
+        addToast(
+          `Card #${String(card.index).padStart(3, '0')} shared to Instagram & moved to Deleted tab.`,
+          'success'
+        );
+      }
+    },
+    [cleanupCardCloudinary, updateCard, addToast]
+  );
+
+  const handleShareToInstagram = useCallback(
+    async (card: ScriptCard) => {
+      if (!activeAccount) return;
+      const caption = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`.trim();
+      const ms = activeAccount.metaSettings;
+
+      // Path 1: Direct Instagram Reels publish via Meta Graph API (auto caption + zero manual paste)
+      if (ms.accessToken && ms.instagramBusinessId) {
+        let videoUrl = card.videoPublicUrl?.trim() || '';
+        let publicId = card.cloudinaryPublicId?.trim() || '';
+        let cloudName = card.cloudinaryCloudName?.trim() || ms.cloudinaryCloudName.trim();
+
+        if (!videoUrl && canUploadToCloudinary(ms)) {
+          try {
+            const record = await getVideoBlob(card.id);
+            if (!record?.blob) {
+              addToast('Local video file not found. Please re-upload it first.', 'error');
+              return;
+            }
+            addToast(`Uploading Card #${String(card.index).padStart(3, '0')} to Cloudinary for Instagram...`, 'info');
+            const uploaded = await uploadVideoToCloudinary({
+              blob: record.blob,
+              fileName: record.fileName || card.videoFileName || `${card.id}.mp4`,
+              cloudName: ms.cloudinaryCloudName,
+              uploadPreset: ms.cloudinaryUploadPreset,
+              folder: `reelflow/${activeAccount.id}`,
+            });
+            videoUrl = uploaded.secureUrl;
+            publicId = uploaded.publicId;
+            cloudName = uploaded.cloudName;
+            updateCard(card.accountId, card.id, {
+              videoPublicUrl: videoUrl,
+              cloudinaryPublicId: publicId,
+              cloudinaryCloudName: cloudName,
+              cloudinaryDeletedAt: undefined,
+            });
+          } catch (err) {
+            addToast(
+              `Cloudinary upload failed: ${err instanceof Error ? err.message : 'Check preset settings.'}`,
+              'error'
+            );
+            return;
+          }
+        }
+
+        if (!videoUrl) {
+          addToast(
+            'Public HTTPS video URL needed for direct Instagram posting. Configure Cloudinary or paste a URL.',
+            'info'
+          );
+          setPublishingCard(card);
+          return;
+        }
+
+        const cloudDeletePayload = publicId
+          ? {
+              enabled: true,
+              cloudName,
+              apiKey: ms.cloudinaryApiKey,
+              apiSecret: ms.cloudinaryApiSecret,
+              publicId,
+            }
+          : undefined;
+
+        try {
+          const res = await fetch('/api/meta/publish', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              instagramBusinessId: ms.instagramBusinessId,
+              accessToken: ms.accessToken,
+              videoUrl,
+              caption,
+              platforms: 'instagram',
+              cloudinaryDelete: cloudDeletePayload,
+            }),
+          });
+          const data = (await res.json()) as MetaPublishResponse;
+          if (!res.ok || !data.success || !data.results?.instagram) {
+            addToast(data.error || 'Instagram publish failed. Check Meta token & IG Business ID.', 'error');
+            return;
+          }
+
+          if (data.results.instagram.status === 'published') {
+            await finalizeInstagramSharedCard(
+              { ...card, cloudinaryPublicId: publicId || card.cloudinaryPublicId, cloudinaryCloudName: cloudName },
+              {
+                postId: data.results.instagram.id,
+                cloudinaryDeleted: data.cloudinaryDeleted,
+                cloudinaryDeleteError: data.cloudinaryDeleteError,
+              }
+            );
+            return;
+          }
+
+          // Still processing on Instagram — poll /api/meta/instagram-finish so Cloudinary deletes only AFTER IG finishes
+          const containerId = data.results.instagram.id;
+          addToast('Instagram video processing… auto-deleting from Cloudinary once live.', 'info');
+          for (let attempt = 0; attempt < 8; attempt++) {
+            await new Promise((r) => setTimeout(r, 4000));
+            const finishRes = await fetch('/api/meta/instagram-finish', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                instagramBusinessId: ms.instagramBusinessId,
+                accessToken: ms.accessToken,
+                containerId,
+                cloudinaryDelete: cloudDeletePayload,
+              }),
+            });
+            const finishData = (await finishRes.json()) as {
+              success?: boolean;
+              status?: string;
+              id?: string;
+              cloudinaryDeleted?: boolean;
+              cloudinaryDeleteError?: string;
+              error?: string;
+            };
+            if (!finishRes.ok || !finishData.success) {
+              addToast(finishData.error || 'Instagram processing check failed.', 'error');
+              return;
+            }
+            if (finishData.status === 'published') {
+              await finalizeInstagramSharedCard(
+                { ...card, cloudinaryPublicId: publicId || card.cloudinaryPublicId, cloudinaryCloudName: cloudName },
+                {
+                  postId: finishData.id,
+                  cloudinaryDeleted: finishData.cloudinaryDeleted,
+                  cloudinaryDeleteError: finishData.cloudinaryDeleteError,
+                }
+              );
+              return;
+            }
+          }
+
+          addToast(
+            'Instagram is still processing this video. Keeping Cloudinary copy safe for now — check your IG app shortly.',
+            'info'
+          );
+          return;
+        } catch (err) {
+          addToast(err instanceof Error ? err.message : 'Network error publishing to Instagram.', 'error');
+          return;
+        }
+      }
+
+      // Path 2: Meta API not configured yet -> Copy caption + Native Web Share Sheet (Mobile/PWA) or Desktop modal
+      await copyTextToClipboard(caption);
+
+      try {
+        const record = await getVideoBlob(card.id);
+        let blob: Blob | null = record?.blob || null;
+        let fileName =
+          record?.fileName || card.videoFileName || `${slugifyFilename(card.title, card.index)}.mp4`;
+
+        if (!blob && folderHandle && card.videoFileName) {
+          const fromFolder = await readVideoFromLinkedFolder(folderHandle, card.videoFileName);
+          if (fromFolder) {
+            blob = fromFolder;
+            fileName = fromFolder.name;
+          }
+        }
+
+        if (blob && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+          const videoFile = new File([blob], fileName, { type: blob.type || 'video/mp4' });
+          const canShareFiles =
+            typeof navigator.canShare === 'function' ? navigator.canShare({ files: [videoFile] }) : false;
+
+          if (canShareFiles) {
+            try {
+              await navigator.share({
+                files: [videoFile],
+                title: card.title,
+                text: caption,
+              });
+              await finalizeInstagramSharedCard(card, { shouldForceDeleteCloud: true });
+              return;
+            } catch (shareErr) {
+              if ((shareErr as { name?: string })?.name === 'AbortError') {
+                addToast('Instagram share cancelled. Video & card kept safe.', 'info');
+                return;
+              }
+            }
+          }
+        }
+      } catch {
+        // fall through to desktop modal below
+      }
+
+      // Desktop fallback: caption already copied, never delete before user confirms share
+      setIgShareCard(card);
+      addToast('Title & 2 hashtags copied! Share from the modal below.', 'info');
+    },
+    [activeAccount, folderHandle, updateCard, finalizeInstagramSharedCard, addToast]
+  );
+
+  const handleConfirmInstagramShared = useCallback(
+    async (card: ScriptCard) => {
+      await finalizeInstagramSharedCard(card, { shouldForceDeleteCloud: true });
+    },
+    [finalizeInstagramSharedCard]
   );
 
   const handleGenerateAiVariation = useCallback(
@@ -1087,11 +1360,13 @@ export default function App() {
                 theme={theme}
                 isArchiveView={subTab === 'archive'}
                 metaConfigured={metaConfigured}
+                instagramReady={instagramReady}
                 onCopyVocal={handleCopyVocal}
                 onCopyTitle={handleCopyTitle}
                 onUploadVideo={handleUploadVideo}
                 onDownloadVideo={handleDownloadVideo}
                 onRemoveVideo={handleRemoveVideo}
+                onShareInstagram={handleShareToInstagram}
                 onOpenPublish={setPublishingCard}
                 onOpenEdit={setEditingCard}
                 onGenerateAiVariation={handleGenerateAiVariation}
@@ -1226,6 +1501,22 @@ export default function App() {
         }}
         onCloudinaryUploaded={handleCloudinaryUploaded}
         onPublished={handlePublished}
+      />
+
+      <InstagramShareModal
+        card={igShareCard}
+        accountName={activeAccount?.name || ''}
+        onClose={() => setIgShareCard(null)}
+        onCopyCaption={async (card) => {
+          const text = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`.trim();
+          await copyTextToClipboard(text);
+          addToast('Title & 2 hashtags copied to clipboard.', 'success');
+        }}
+        onDownloadVideo={handleDownloadVideo}
+        onConfirmShared={handleConfirmInstagramShared}
+        onOpenMetaSettings={() => {
+          if (activeAccount) setMetaModalAccount(activeAccount);
+        }}
       />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
