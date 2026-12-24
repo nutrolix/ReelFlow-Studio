@@ -1,5 +1,6 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { X, Send, UploadCloud, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { uploadVideoToCloudinary } from '../lib/cloudinary';
 import { getVideoBlob } from '../lib/videoDb';
 import type { BrandAccount, MetaPublishResponse, ScriptCard } from '../types';
 
@@ -8,7 +9,17 @@ interface PublishModalProps {
   account: BrandAccount | null;
   onClose: () => void;
   onOpenMetaSettings: () => void;
-  onPublished: (cardId: string, payload: { publicUrl: string; platforms: string[]; postIds: Record<string, string> }) => void;
+  onCloudinaryUploaded: (cardId: string, secureUrl: string, publicId: string, cloudName: string) => void;
+  onPublished: (
+    cardId: string,
+    payload: {
+      publicUrl: string;
+      platforms: string[];
+      postIds: Record<string, string>;
+      cloudinaryDeleted?: boolean;
+      cloudinaryDeleteError?: string;
+    }
+  ) => void;
 }
 
 export function PublishModal({
@@ -16,9 +27,11 @@ export function PublishModal({
   account,
   onClose,
   onOpenMetaSettings,
+  onCloudinaryUploaded,
   onPublished,
 }: PublishModalProps) {
   const [videoUrl, setVideoUrl] = useState('');
+  const [publicId, setPublicId] = useState('');
   const [caption, setCaption] = useState('');
   const [platforms, setPlatforms] = useState<'both' | 'facebook' | 'instagram'>('both');
   const [submitting, setSubmitting] = useState(false);
@@ -34,6 +47,7 @@ export function PublishModal({
           ? `${account.metaSettings.publicVideoBaseUrl}/${encodeURIComponent(card.videoFileName)}`
           : '');
       setVideoUrl(baseSuggestion);
+      setPublicId(card.cloudinaryPublicId || '');
       setCaption(`${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`.trim());
       setPlatforms(account.metaSettings.targetPlatforms || 'both');
       setError('');
@@ -43,8 +57,17 @@ export function PublishModal({
 
   if (!card || !account) return null;
 
-  const { facebookPageId, instagramBusinessId, accessToken, cloudinaryCloudName, cloudinaryUploadPreset } =
-    account.metaSettings;
+  const {
+    facebookPageId,
+    instagramBusinessId,
+    accessToken,
+    cloudinaryCloudName,
+    cloudinaryUploadPreset,
+    cloudinaryApiKey,
+    cloudinaryApiSecret,
+    autoDeleteFromCloudinary,
+  } = account.metaSettings;
+
   const hasCredentials = Boolean(accessToken && (facebookPageId || instagramBusinessId));
   const hasCloudinary = Boolean(cloudinaryCloudName && cloudinaryUploadPreset);
 
@@ -57,19 +80,16 @@ export function PublishModal({
       if (!record?.blob) {
         throw new Error('No local video blob found for this card in IndexedDB.');
       }
-      const formData = new FormData();
-      formData.append('file', record.blob, record.fileName || `${card.id}.mp4`);
-      formData.append('upload_preset', cloudinaryUploadPreset);
-
-      const res = await fetch(
-        `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryCloudName)}/video/upload`,
-        { method: 'POST', body: formData }
-      );
-      const data = (await res.json()) as { secure_url?: string; error?: { message?: string } };
-      if (!res.ok || !data.secure_url) {
-        throw new Error(data.error?.message || 'Cloudinary upload failed.');
-      }
-      setVideoUrl(data.secure_url);
+      const uploaded = await uploadVideoToCloudinary({
+        blob: record.blob,
+        fileName: record.fileName || `${card.id}.mp4`,
+        cloudName: cloudinaryCloudName,
+        uploadPreset: cloudinaryUploadPreset,
+        folder: `reelflow/${account.id}`,
+      });
+      setVideoUrl(uploaded.secureUrl);
+      setPublicId(uploaded.publicId);
+      onCloudinaryUploaded(card.id, uploaded.secureUrl, uploaded.publicId, uploaded.cloudName);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload video to Cloudinary.');
     } finally {
@@ -80,11 +100,11 @@ export function PublishModal({
   const handlePublish = async (e: FormEvent) => {
     e.preventDefault();
     if (!hasCredentials) {
-      setError('Save your Meta Page/IG ID and Long-Lived Access Token in Meta Settings first.');
+      setError(`Save Meta credentials for ${account.name} first.`);
       return;
     }
     if (!videoUrl.trim()) {
-      setError('Enter a public HTTPS video URL or upload to Cloudinary first.');
+      setError('Upload to Cloudinary or enter a public HTTPS video URL first.');
       return;
     }
 
@@ -103,6 +123,16 @@ export function PublishModal({
           videoUrl: videoUrl.trim(),
           caption: caption.trim(),
           platforms,
+          cloudinaryDelete:
+            autoDeleteFromCloudinary && publicId
+              ? {
+                  enabled: true,
+                  cloudName: card.cloudinaryCloudName || cloudinaryCloudName,
+                  apiKey: cloudinaryApiKey,
+                  apiSecret: cloudinaryApiSecret,
+                  publicId,
+                }
+              : undefined,
         }),
       });
       const data = (await res.json()) as MetaPublishResponse;
@@ -127,6 +157,8 @@ export function PublishModal({
         publicUrl: videoUrl.trim(),
         platforms: publishedPlatforms,
         postIds,
+        cloudinaryDeleted: data.cloudinaryDeleted,
+        cloudinaryDeleteError: data.cloudinaryDeleteError,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Network error calling Meta publish route.');
@@ -137,7 +169,7 @@ export function PublishModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="publish-modal-title"
@@ -146,10 +178,10 @@ export function PublishModal({
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div>
             <h2 id="publish-modal-title" className="text-lg font-semibold text-slate-900 font-display">
-              Publish Reel #{String(card.index).padStart(3, '0')}
+              Publish Reel #{String(card.index).padStart(3, '0')} — {account.name}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Official Meta Graph API v21.0 publishing for {account.name}.
+              Graph API v21.0{autoDeleteFromCloudinary && publicId ? ' · auto-deletes from Cloudinary after publish' : ''}
             </p>
           </div>
           <button
@@ -190,16 +222,26 @@ export function PublishModal({
             <div className="px-3.5 py-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
               <div className="flex items-center gap-1.5 font-semibold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                Reel submitted successfully via Meta Graph API v21.0
+                Reel published via Meta Graph API v21.0
               </div>
               {result.results?.facebook && (
                 <p className="font-mono text-[11px]">
-                  Facebook Reel ({result.results.facebook.status}): {result.results.facebook.id}
+                  Facebook ({result.results.facebook.status}): {result.results.facebook.id}
                 </p>
               )}
               {result.results?.instagram && (
                 <p className="font-mono text-[11px]">
-                  Instagram Reel ({result.results.instagram.status}): {result.results.instagram.id}
+                  Instagram ({result.results.instagram.status}): {result.results.instagram.id}
+                </p>
+              )}
+              {result.cloudinaryDeleted && (
+                <p className="text-emerald-700 font-semibold">
+                  Video automatically deleted from Cloudinary.
+                </p>
+              )}
+              {result.cloudinaryDeleteError && (
+                <p className="text-amber-800">
+                  Cloudinary cleanup note: {result.cloudinaryDeleteError}
                 </p>
               )}
               {result.errors && result.errors.length > 0 && (
@@ -210,9 +252,7 @@ export function PublishModal({
 
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-medium text-slate-700">
-                Public HTTPS Video URL
-              </label>
+              <label className="text-xs font-medium text-slate-700">Public HTTPS Video URL</label>
               {hasCloudinary && card.videoFileName && (
                 <button
                   type="button"
@@ -225,7 +265,7 @@ export function PublishModal({
                   ) : (
                     <UploadCloud className="w-3.5 h-3.5" />
                   )}
-                  {uploadingCloud ? 'Uploading to Cloudinary...' : 'Upload local video to Cloudinary'}
+                  {uploadingCloud ? 'Uploading...' : publicId ? 'Re-upload to Cloudinary' : 'Upload to Cloudinary'}
                 </button>
               )}
             </div>
@@ -237,11 +277,6 @@ export function PublishModal({
               className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
               required
             />
-            {!hasCloudinary && (
-              <p className="text-[11px] text-slate-500 mt-1">
-                Tip: Add a free unsigned Cloudinary preset in Meta Settings to auto-upload local IndexedDB videos.
-              </p>
-            )}
           </div>
 
           <div>
@@ -267,9 +302,7 @@ export function PublishModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              Reel Caption
-            </label>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">Reel Caption</label>
             <textarea
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
@@ -292,11 +325,7 @@ export function PublishModal({
               disabled={submitting || !hasCredentials}
               className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Send className="w-4 h-4" />
-              )}
+              {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               {submitting ? 'Publishing...' : 'Publish Now'}
             </button>
           </div>

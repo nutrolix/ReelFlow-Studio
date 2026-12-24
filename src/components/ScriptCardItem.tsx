@@ -6,9 +6,9 @@ import {
   Loader2,
   Mic,
   Pencil,
+  RefreshCw,
   RotateCcw,
   Send,
-  Sparkles,
   Trash2,
   Type,
   Upload,
@@ -160,7 +160,19 @@ export const ScriptCardItem = memo(function ScriptCardItem({
             {card.aiEnhanced && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-fuchsia-700 font-semibold">AI Fresh</span>
+                <span className="text-fuchsia-700 font-semibold">Fresh Mix</span>
+              </>
+            )}
+            {card.cloudinaryPublicId && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-sky-700 font-semibold">Cloud Ready</span>
+              </>
+            )}
+            {!card.cloudinaryPublicId && card.cloudinaryDeletedAt && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-emerald-700 font-medium">Cloud Cleaned</span>
               </>
             )}
             {statusText && (
@@ -184,14 +196,14 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                   type="button"
                   onClick={() => void handleAiClick()}
                   disabled={generatingAi}
-                  title="Generate fresh AI Devanagari script"
-                  aria-label="Generate fresh AI Devanagari script"
-                  className="p-1.5 rounded-lg text-violet-500 hover:text-white hover:bg-gradient-to-r hover:from-violet-600 hover:to-fuchsia-600 cursor-pointer transition-all disabled:opacity-50"
+                  title="Remix fresh Devanagari script (100% Free, No API)"
+                  aria-label="Remix fresh Devanagari script"
+                  className="p-1.5 rounded-lg text-violet-600 hover:text-white hover:bg-gradient-to-r hover:from-violet-600 hover:to-fuchsia-600 cursor-pointer transition-all disabled:opacity-50"
                 >
                   {generatingAi ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <Sparkles className="w-4 h-4" />
+                    <RefreshCw className="w-4 h-4" />
                   )}
                 </button>
                 <button

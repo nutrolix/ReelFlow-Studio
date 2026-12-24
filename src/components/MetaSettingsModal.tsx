@@ -1,57 +1,110 @@
 import { useState, useEffect, type FormEvent } from 'react';
-import { X, Eye, EyeOff, ChevronDown, ChevronUp, ExternalLink, Clock, CheckCircle2 } from 'lucide-react';
-import type { BrandAccount, MetaSettings } from '../types';
+import {
+  X,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Clock,
+  CheckCircle2,
+  Cloud,
+  RefreshCw,
+} from 'lucide-react';
+import type { BrandAccount, MetaSettings, ScriptCard } from '../types';
 
 interface MetaSettingsModalProps {
   account: BrandAccount | null;
+  readyCloudCards: ScriptCard[];
   onClose: () => void;
   onSave: (accountId: string, settings: MetaSettings) => void;
+  onSyncQueue: (account: BrandAccount, settings: MetaSettings) => Promise<void>;
 }
 
-export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModalProps) {
+export function MetaSettingsModal({
+  account,
+  readyCloudCards,
+  onClose,
+  onSave,
+  onSyncQueue,
+}: MetaSettingsModalProps) {
   const [form, setForm] = useState<MetaSettings | null>(null);
   const [showToken, setShowToken] = useState(false);
+  const [showSecret, setShowSecret] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [cronStatus, setCronStatus] = useState<string | null>(null);
   const [checkingCron, setCheckingCron] = useState(false);
+  const [syncingQueue, setSyncingQueue] = useState(false);
 
   useEffect(() => {
     if (account) {
-      setForm({ ...account.metaSettings });
+      setForm({
+        ...account.metaSettings,
+        autoDeleteFromCloudinary: account.metaSettings.autoDeleteFromCloudinary !== false,
+      });
       setShowToken(false);
+      setShowSecret(false);
       setCronStatus(null);
     }
   }, [account]);
 
   if (!account || !form) return null;
 
+  const cleanSettings = (): MetaSettings => ({
+    ...form,
+    facebookPageId: form.facebookPageId.trim(),
+    instagramBusinessId: form.instagramBusinessId.trim(),
+    accessToken: form.accessToken.trim(),
+    publicVideoBaseUrl: form.publicVideoBaseUrl.trim().replace(/\/+$/, ''),
+    cloudinaryCloudName: form.cloudinaryCloudName.trim(),
+    cloudinaryUploadPreset: form.cloudinaryUploadPreset.trim(),
+    cloudinaryApiKey: form.cloudinaryApiKey.trim(),
+    cloudinaryApiSecret: form.cloudinaryApiSecret.trim(),
+  });
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    onSave(account.id, {
-      ...form,
-      facebookPageId: form.facebookPageId.trim(),
-      instagramBusinessId: form.instagramBusinessId.trim(),
-      accessToken: form.accessToken.trim(),
-      publicVideoBaseUrl: form.publicVideoBaseUrl.trim().replace(/\/+$/, ''),
-      cloudinaryCloudName: form.cloudinaryCloudName.trim(),
-      cloudinaryUploadPreset: form.cloudinaryUploadPreset.trim(),
-    });
+    onSave(account.id, cleanSettings());
     onClose();
+  };
+
+  const handleSyncClick = async () => {
+    setSyncingQueue(true);
+    setCronStatus(null);
+    try {
+      const cleaned = cleanSettings();
+      onSave(account.id, cleaned);
+      await onSyncQueue(account, cleaned);
+      setCronStatus(`Synced ${readyCloudCards.length} ready video(s) for ${account.name}.`);
+    } catch (err) {
+      setCronStatus(err instanceof Error ? err.message : 'Queue sync failed.');
+    } finally {
+      setSyncingQueue(false);
+    }
   };
 
   const handleCheckCron = async () => {
     setCheckingCron(true);
     setCronStatus(null);
     try {
-      const res = await fetch('/api/cron/daily-publish');
-      const data = (await res.json()) as { message?: string; error?: string; success?: boolean };
-      if (data.success) {
-        setCronStatus('Cron route succeeded and published the configured daily Reel.');
+      const res = await fetch('/api/queue/status');
+      const data = (await res.json()) as {
+        ok?: boolean;
+        accounts?: Array<{ accountName: string; queuedCount: number; autoPublishEnabled: boolean }>;
+      };
+      if (data.ok && data.accounts && data.accounts.length > 0) {
+        const summary = data.accounts
+          .map(
+            (a) =>
+              `${a.accountName}: ${a.queuedCount} queued (${a.autoPublishEnabled ? 'ON' : 'OFF'})`
+          )
+          .join(' · ');
+        setCronStatus(summary);
       } else {
-        setCronStatus(data.message || data.error || 'Cron endpoint reachable.');
+        setCronStatus('Queue empty. Sync at least one brand account to enable daily auto-post.');
       }
     } catch {
-      setCronStatus('Could not reach /api/cron/daily-publish.');
+      setCronStatus('Could not check /api/queue/status.');
     } finally {
       setCheckingCron(false);
     }
@@ -59,7 +112,7 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="meta-settings-title"
@@ -68,10 +121,10 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div>
             <h2 id="meta-settings-title" className="text-lg font-semibold text-slate-900 font-display">
-              Meta Business Suite &amp; Auto-Post — {account.name}
+              Meta &amp; Cloudinary Auto-Post — {account.name}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Graph API v21.0 publishing for Facebook Reels &amp; Instagram Reels. Stored locally in your browser.
+              Separate Meta Page, Instagram account &amp; Cloudinary auto-cleanup strictly for {account.name}.
             </p>
           </div>
           <button
@@ -85,73 +138,78 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
         </div>
 
         <form onSubmit={handleSubmit} className="overflow-y-auto px-6 py-5 space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Facebook Page ID
-              </label>
-              <input
-                type="text"
-                value={form.facebookPageId}
-                onChange={(e) => setForm({ ...form, facebookPageId: e.target.value })}
-                placeholder="e.g. 102938475612345"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
-              />
+          {/* Brand's own Meta credentials */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-slate-900">
+              1. {account.name} Meta Credentials (Graph API v21.0)
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Facebook Page ID
+                </label>
+                <input
+                  type="text"
+                  value={form.facebookPageId}
+                  onChange={(e) => setForm({ ...form, facebookPageId: e.target.value })}
+                  placeholder="e.g. 102938475612345"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Instagram Business Account ID
+                </label>
+                <input
+                  type="text"
+                  value={form.instagramBusinessId}
+                  onChange={(e) => setForm({ ...form, instagramBusinessId: e.target.value })}
+                  placeholder="e.g. 17841400123456789"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                />
+              </div>
             </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Instagram Business Account ID
+                Meta Long-Lived Access Token (for {account.name})
               </label>
-              <input
-                type="text"
-                value={form.instagramBusinessId}
-                onChange={(e) => setForm({ ...form, instagramBusinessId: e.target.value })}
-                placeholder="e.g. 17841400123456789"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
-              />
+              <div className="relative">
+                <input
+                  type={showToken ? 'text' : 'password'}
+                  value={form.accessToken}
+                  onChange={(e) => setForm({ ...form, accessToken: e.target.value })}
+                  placeholder="EAABsbCS1iHg..."
+                  className="w-full pl-3 pr-10 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowToken((v) => !v)}
+                  aria-label={showToken ? 'Hide token' : 'Show token'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              Meta Long-Lived Access Token
-            </label>
-            <div className="relative">
-              <input
-                type={showToken ? 'text' : 'password'}
-                value={form.accessToken}
-                onChange={(e) => setForm({ ...form, accessToken: e.target.value })}
-                placeholder="EAABsbCS1iHg..."
-                className="w-full pl-3 pr-10 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
-              />
-              <button
-                type="button"
-                onClick={() => setShowToken((v) => !v)}
-                aria-label={showToken ? 'Hide token' : 'Show token'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1">
-              Kept in this browser&apos;s local storage and forwarded only when publishing via <code className="font-mono">/api/meta/publish</code>.
-            </p>
-          </div>
-
+          {/* Per-account Cloudinary storage & auto-delete */}
           <div className="pt-3 border-t border-slate-100 space-y-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Public Video Host (Required by Meta Graph API)
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                <Cloud className="w-4 h-4 text-blue-600" />
+                2. Cloudinary Video Storage &amp; Auto-Delete
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Meta pulls Reels from a public HTTPS URL. Configure a free unsigned Cloudinary upload preset to auto-upload local videos when publishing, or set a base URL.
+                Videos auto-upload here when attached to a card. Add API Key &amp; Secret so videos auto-delete when published or moved to Completed / Deleted.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Cloudinary Cloud Name (optional)
+                  Cloudinary Cloud Name
                 </label>
                 <input
                   type="text"
@@ -163,7 +221,7 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Unsigned Upload Preset (optional)
+                  Unsigned Upload Preset
                 </label>
                 <input
                   type="text"
@@ -175,29 +233,82 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Public Video Base URL (optional fallback)
-              </label>
-              <input
-                type="url"
-                value={form.publicVideoBaseUrl}
-                onChange={(e) => setForm({ ...form, publicVideoBaseUrl: e.target.value })}
-                placeholder="https://videos.yourbrand.com"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Cloudinary API Key (for auto-delete)
+                </label>
+                <input
+                  type="text"
+                  value={form.cloudinaryApiKey}
+                  onChange={(e) => setForm({ ...form, cloudinaryApiKey: e.target.value })}
+                  placeholder="e.g. 123456789012345"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Cloudinary API Secret (for auto-delete)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showSecret ? 'text' : 'password'}
+                    value={form.cloudinaryApiSecret}
+                    onChange={(e) => setForm({ ...form, cloudinaryApiSecret: e.target.value })}
+                    placeholder="API Secret"
+                    className="w-full pl-3 pr-10 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSecret((v) => !v)}
+                    aria-label={showSecret ? 'Hide secret' : 'Show secret'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-xl bg-emerald-50/70 border border-emerald-200 px-3.5 py-2.5">
+              <div>
+                <div className="text-xs font-semibold text-emerald-900">
+                  Auto-delete from Cloudinary after Publish or Completed / Deleted
+                </div>
+                <div className="text-[11px] text-emerald-800/80">
+                  Frees your Cloudinary storage automatically right after posting or archiving a card.
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={form.autoDeleteFromCloudinary}
+                onClick={() =>
+                  setForm({ ...form, autoDeleteFromCloudinary: !form.autoDeleteFromCloudinary })
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
+                  form.autoDeleteFromCloudinary ? 'bg-emerald-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform mt-0.5 ${
+                    form.autoDeleteFromCloudinary ? 'translate-x-5.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
             </div>
           </div>
 
+          {/* Daily Auto-Publish & Multi-Account Queue Sync */}
           <div className="pt-3 border-t border-slate-100 space-y-3">
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                   <Clock className="w-4 h-4 text-slate-500" />
-                  Daily Auto-Publish Schedule
+                  3. Daily Auto-Publish Queue ({readyCloudCards.length} cloud videos ready)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Paired with <code className="font-mono">vercel.json</code> cron (<code className="font-mono">0 4 * * *</code> = 9:30 AM IST daily).
+                  Each brand posts its own next queued video daily via <code className="font-mono">/api/cron/daily-publish</code> and deletes it from Cloudinary after success.
                 </p>
               </div>
               <button
@@ -239,7 +350,7 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
                       key={plat}
                       type="button"
                       onClick={() => setForm({ ...form, targetPlatforms: plat })}
-                      className={`flex-1 px-2.5 py-1.5 text-xs font-medium rounded-md capitalize cursor-pointer whitespace-nowrap transition-colors ${
+                      className={`flex-1 px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap transition-colors ${
                         form.targetPlatforms === plat
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -252,19 +363,28 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => void handleCheckCron()}
-                disabled={checkingCron}
-                className="text-xs font-medium text-blue-700 hover:text-blue-800 underline underline-offset-2 cursor-pointer disabled:opacity-50"
-              >
-                {checkingCron ? 'Checking cron endpoint...' : 'Test daily cron endpoint'}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleSyncClick()}
+                  disabled={syncingQueue}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingQueue ? 'animate-spin' : ''}`} />
+                  {syncingQueue ? 'Syncing...' : `Sync ${account.name} Queue`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCheckCron()}
+                  disabled={checkingCron}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2 cursor-pointer disabled:opacity-50"
+                >
+                  {checkingCron ? 'Checking...' : 'View all brand queues'}
+                </button>
+              </div>
               {cronStatus && (
-                <span className="text-xs text-slate-600 text-right max-w-sm leading-snug">
-                  {cronStatus}
-                </span>
+                <span className="text-xs text-slate-600 leading-snug max-w-full">{cronStatus}</span>
               )}
             </div>
           </div>
@@ -275,25 +395,48 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
               onClick={() => setShowGuide((v) => !v)}
               className="w-full flex items-center justify-between px-4 py-3 text-left text-xs font-semibold text-slate-800 bg-slate-50 hover:bg-slate-100 cursor-pointer transition-colors"
             >
-              <span>How to get free Meta Graph API v21.0 credentials</span>
-              {showGuide ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+              <span>Setup guide: Free Meta &amp; Cloudinary credentials</span>
+              {showGuide ? (
+                <ChevronUp className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              )}
             </button>
             {showGuide && (
               <div className="px-4 py-3.5 text-xs text-slate-600 space-y-2 leading-relaxed bg-white border-t border-slate-200">
                 <p>
-                  1. Open <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer" className="text-blue-700 underline inline-flex items-center gap-0.5">developers.facebook.com/apps <ExternalLink className="w-3 h-3" /></a> and create a free <strong>Business</strong> app.
+                  <strong>Cloudinary (free 25 GB):</strong> Go to{' '}
+                  <a
+                    href="https://cloudinary.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-700 underline inline-flex items-center gap-0.5"
+                  >
+                    cloudinary.com <ExternalLink className="w-3 h-3" />
+                  </a>
+                  , copy your <strong>Cloud Name</strong>, <strong>API Key</strong>, and{' '}
+                  <strong>API Secret</strong> from Dashboard. Create an{' '}
+                  <strong>Unsigned Upload Preset</strong> under Settings → Upload → Upload presets.
                 </p>
                 <p>
-                  2. Add <strong>Instagram Graph API</strong> and <strong>Facebook Login</strong> products, then link your Facebook Page and Instagram Business account.
+                  <strong>Meta (per brand):</strong> Open{' '}
+                  <a
+                    href="https://developers.facebook.com/tools/explorer"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-700 underline inline-flex items-center gap-0.5"
+                  >
+                    Graph API Explorer <ExternalLink className="w-3 h-3" />
+                  </a>{' '}
+                  with permissions <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">pages_manage_posts</code>,{' '}
+                  <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">pages_read_engagement</code>,{' '}
+                  <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">instagram_basic</code>, and{' '}
+                  <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">instagram_content_publish</code>.
                 </p>
                 <p>
-                  3. Open <strong>Graph API Explorer</strong>, request permissions: <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">pages_show_list</code>, <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">pages_read_engagement</code>, <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">pages_manage_posts</code>, <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">instagram_basic</code>, and <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">instagram_content_publish</code>.
-                </p>
-                <p>
-                  4. Exchange the short-lived user token for a <strong>60-day Long-Lived Token</strong> using the Access Token Debugger, and copy your numeric Page ID (<code className="font-mono">/me/accounts</code>) and IG Business ID (<code className="font-mono">/{'{page-id}'}?fields=instagram_business_account</code>).
-                </p>
-                <p>
-                  5. For unattended daily Vercel Cron runs, set <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">META_ACCESS_TOKEN</code>, <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">META_PAGE_ID</code>, <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">META_IG_BUSINESS_ID</code>, <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">META_DEFAULT_VIDEO_URL</code>, and <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">CRON_SECRET</code> in your project environment variables.
+                  <strong>Auto-Delete:</strong> Keep <strong>Auto-delete from Cloudinary</strong> ON.
+                  As soon as a video publishes successfully OR its card moves to Completed / Deleted,
+                  the server calls Cloudinary&apos;s signed Destroy API to erase it permanently.
                 </p>
               </div>
             )}
@@ -312,7 +455,7 @@ export function MetaSettingsModal({ account, onClose, onSave }: MetaSettingsModa
               className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer transition-colors"
             >
               <CheckCircle2 className="w-4 h-4" />
-              Save Meta Settings
+              Save Settings
             </button>
           </div>
         </form>

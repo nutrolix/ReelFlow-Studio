@@ -1,8 +1,9 @@
 import 'dotenv/config';
+import crypto from 'crypto';
+import fs from 'fs';
 import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -10,16 +11,65 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const GRAPH_API_BASE = 'https://graph.facebook.com/v21.0';
 const NUMERIC_ID_RE = /^\d{5,30}$/;
+const CLOUD_NAME_RE = /^[a-zA-Z0-9_-]{2,80}$/;
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
+// Server-side multi-account auto-publish queue file (for local/Node hosting)
+const DATA_DIR = path.resolve(__dirname, 'data');
+const QUEUE_FILE = path.join(DATA_DIR, 'auto-publish-queue.json');
+
+interface QueuedVideoItem {
+  cardId: string;
+  cardIndex: number;
+  videoUrl: string;
+  caption: string;
+  cloudinaryPublicId?: string;
+}
+
+interface AccountQueueEntry {
+  accountId: string;
+  accountName: string;
+  facebookPageId: string;
+  instagramBusinessId: string;
+  accessToken: string;
+  platforms: 'both' | 'facebook' | 'instagram';
+  dailyPostTimeIst: string;
+  autoPublishEnabled: boolean;
+  autoDeleteFromCloudinary: boolean;
+  cloudinaryCloudName?: string;
+  cloudinaryApiKey?: string;
+  cloudinaryApiSecret?: string;
+  items: QueuedVideoItem[];
+  lastPublishedAt?: string;
+  lastPublishedCardId?: string;
+  updatedAt: string;
+}
+
+type QueueStore = Record<string, AccountQueueEntry>;
+
+function readQueueStore(): QueueStore {
+  try {
+    if (process.env.AUTO_PUBLISH_QUEUE_JSON) {
+      return JSON.parse(process.env.AUTO_PUBLISH_QUEUE_JSON) as QueueStore;
+    }
+    if (!fs.existsSync(QUEUE_FILE)) return {};
+    const raw = fs.readFileSync(QUEUE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as QueueStore;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+}
+
+function writeQueueStore(store: QueueStore): boolean {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(QUEUE_FILE, JSON.stringify(store, null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isPrivateOrBlockedHost(hostname: string): boolean {
@@ -63,12 +113,60 @@ function validatePublicVideoUrl(rawUrl: string): URL {
   return parsed;
 }
 
-function sanitizeVocalOutput(text: string): string {
-  return text
-    .replace(/\[[^\]]*\]/g, '')
-    .replace(/\([^)]*(?:visual|scene|camera|cut|zoom|music|b-roll)[^)]*\)/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+async function destroyCloudinaryVideo(params: {
+  cloudName?: string;
+  apiKey?: string;
+  apiSecret?: string;
+  publicId: string;
+}): Promise<{ success: boolean; result?: string; error?: string }> {
+  const cloudName = (params.cloudName || process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const apiKey = (params.apiKey || process.env.CLOUDINARY_API_KEY || '').trim();
+  const apiSecret = (params.apiSecret || process.env.CLOUDINARY_API_SECRET || '').trim();
+  const publicId = params.publicId.trim();
+
+  if (!publicId || publicId.length > 240 || /[<>"'\s]/.test(publicId)) {
+    return { success: false, error: 'Invalid Cloudinary public_id.' };
+  }
+  if (!cloudName || !CLOUD_NAME_RE.test(cloudName)) {
+    return { success: false, error: 'Cloudinary Cloud Name is required to delete video.' };
+  }
+  if (!apiKey || !apiSecret) {
+    return {
+      success: false,
+      error:
+        'Cloudinary API Key and API Secret are required to auto-delete videos. Add them in Meta & Cloudinary settings.',
+    };
+  }
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const toSign = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+  const signature = crypto.createHash('sha1').update(toSign).digest('hex');
+
+  const form = new URLSearchParams({
+    public_id: publicId,
+    timestamp: String(timestamp),
+    api_key: apiKey,
+    signature,
+    resource_type: 'video',
+  });
+
+  const res = await fetch(
+    `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/video/destroy`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    }
+  );
+  const data = (await res.json()) as { result?: string; error?: { message?: string } };
+  if (!res.ok || data.error?.message) {
+    return {
+      success: false,
+      error: data.error?.message || 'Cloudinary destroy request failed.',
+    };
+  }
+
+  return { success: true, result: data.result || 'ok' };
 }
 
 async function publishInstagramReel(params: {
@@ -81,7 +179,6 @@ async function publishInstagramReel(params: {
     throw new Error('Instagram Business Account ID must be a numeric ID.');
   }
 
-  // Step 1: Create Reels media container
   const createBody = new URLSearchParams({
     media_type: 'REELS',
     video_url: params.videoUrl,
@@ -102,7 +199,6 @@ async function publishInstagramReel(params: {
 
   const containerId = createData.id;
 
-  // Step 2: Poll container status until FINISHED (up to 6 checks, brief backoff)
   let statusCode = 'IN_PROGRESS';
   for (let attempt = 0; attempt < 6; attempt++) {
     await new Promise((r) => setTimeout(r, 2500));
@@ -128,7 +224,6 @@ async function publishInstagramReel(params: {
     return { id: containerId, status: 'processing' };
   }
 
-  // Step 3: Publish the finished Reels container
   const publishBody = new URLSearchParams({
     creation_id: containerId,
     access_token: params.accessToken,
@@ -156,7 +251,6 @@ async function publishFacebookReel(params: {
     throw new Error('Facebook Page ID must be a numeric ID.');
   }
 
-  // Step 1: Initialize upload session
   const startBody = new URLSearchParams({
     upload_phase: 'start',
     access_token: params.accessToken,
@@ -175,7 +269,6 @@ async function publishFacebookReel(params: {
     throw new Error(startData.error?.message || 'Facebook Reels start phase failed.');
   }
 
-  // Step 2: Provide hosted video URL to Meta's upload endpoint
   const uploadUrl = new URL(startData.upload_url);
   if (!uploadUrl.hostname.endsWith('facebook.com')) {
     throw new Error('Unexpected upload host returned by Meta Graph API.');
@@ -195,7 +288,6 @@ async function publishFacebookReel(params: {
     throw new Error(uploadData.error?.message || 'Facebook Reels video URL transfer failed.');
   }
 
-  // Step 3: Finish & publish Reel
   const finishBody = new URLSearchParams({
     upload_phase: 'finish',
     video_id: startData.video_id,
@@ -220,6 +312,36 @@ async function publishFacebookReel(params: {
   return { id: finishData.post_id || startData.video_id, status: 'published' };
 }
 
+async function handleCloudinaryDelete(req: Request, res: Response): Promise<void> {
+  try {
+    const body = req.body as {
+      cloudName?: string;
+      apiKey?: string;
+      apiSecret?: string;
+      publicId?: string;
+    };
+
+    const result = await destroyCloudinaryVideo({
+      cloudName: typeof body.cloudName === 'string' ? body.cloudName : undefined,
+      apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
+      apiSecret: typeof body.apiSecret === 'string' ? body.apiSecret : undefined,
+      publicId: typeof body.publicId === 'string' ? body.publicId : '',
+    });
+
+    if (!result.success) {
+      res.status(400).json(result);
+      return;
+    }
+
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Cloudinary deletion failed.',
+    });
+  }
+}
+
 async function handleMetaPublish(req: Request, res: Response): Promise<void> {
   try {
     const body = req.body as {
@@ -229,14 +351,24 @@ async function handleMetaPublish(req: Request, res: Response): Promise<void> {
       videoUrl?: string;
       caption?: string;
       platforms?: 'both' | 'facebook' | 'instagram';
+      cloudinaryDelete?: {
+        enabled?: boolean;
+        cloudName?: string;
+        apiKey?: string;
+        apiSecret?: string;
+        publicId?: string;
+      };
     };
 
     const accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
     const videoUrlRaw = typeof body.videoUrl === 'string' ? body.videoUrl.trim() : '';
     const caption = typeof body.caption === 'string' ? body.caption.trim().slice(0, 2200) : '';
-    const platforms = body.platforms === 'facebook' || body.platforms === 'instagram' ? body.platforms : 'both';
-    const facebookPageId = typeof body.facebookPageId === 'string' ? body.facebookPageId.trim() : '';
-    const instagramBusinessId = typeof body.instagramBusinessId === 'string' ? body.instagramBusinessId.trim() : '';
+    const platforms =
+      body.platforms === 'facebook' || body.platforms === 'instagram' ? body.platforms : 'both';
+    const facebookPageId =
+      typeof body.facebookPageId === 'string' ? body.facebookPageId.trim() : '';
+    const instagramBusinessId =
+      typeof body.instagramBusinessId === 'string' ? body.instagramBusinessId.trim() : '';
 
     if (!accessToken) {
       res.status(400).json({ success: false, error: 'Meta Long-Lived Access Token is required.' });
@@ -247,7 +379,7 @@ async function handleMetaPublish(req: Request, res: Response): Promise<void> {
       res.status(400).json({
         success: false,
         error:
-          'A publicly accessible https:// video URL is required by Meta Graph API v21.0. Configure a Public Video URL or Cloudinary upload preset in Meta Settings.',
+          'A publicly accessible https:// video URL is required by Meta Graph API v21.0. Upload via Cloudinary or paste a public URL.',
       });
       return;
     }
@@ -316,9 +448,28 @@ async function handleMetaPublish(req: Request, res: Response): Promise<void> {
       return;
     }
 
+    // Automatically delete video from Cloudinary once all requested platforms finish publishing
+    let cloudinaryDeleted = false;
+    let cloudinaryDeleteError: string | undefined;
+    const stillProcessing = results.instagram?.status === 'processing';
+    if (body.cloudinaryDelete?.enabled && body.cloudinaryDelete.publicId && !stillProcessing) {
+      const del = await destroyCloudinaryVideo({
+        cloudName: body.cloudinaryDelete.cloudName,
+        apiKey: body.cloudinaryDelete.apiKey,
+        apiSecret: body.cloudinaryDelete.apiSecret,
+        publicId: body.cloudinaryDelete.publicId,
+      });
+      cloudinaryDeleted = del.success;
+      if (!del.success) {
+        cloudinaryDeleteError = del.error;
+      }
+    }
+
     res.json({
       success: true,
       results,
+      cloudinaryDeleted,
+      cloudinaryDeleteError,
       errors: errors.length > 0 ? errors : undefined,
     });
   } catch (err) {
@@ -327,6 +478,100 @@ async function handleMetaPublish(req: Request, res: Response): Promise<void> {
       error: err instanceof Error ? err.message : 'Unexpected server error while publishing.',
     });
   }
+}
+
+function handleQueueSync(req: Request, res: Response): void {
+  try {
+    const body = req.body as Partial<AccountQueueEntry>;
+    const accountId = typeof body.accountId === 'string' ? body.accountId.trim().slice(0, 80) : '';
+    if (!accountId) {
+      res.status(400).json({ success: false, error: 'accountId is required.' });
+      return;
+    }
+
+    const items = Array.isArray(body.items)
+      ? body.items
+          .filter(
+            (item) =>
+              item &&
+              typeof item.cardId === 'string' &&
+              typeof item.videoUrl === 'string' &&
+              item.videoUrl.trim().startsWith('http')
+          )
+          .slice(0, 500)
+          .map((item) => ({
+            cardId: item.cardId.trim(),
+            cardIndex: Number(item.cardIndex) || 0,
+            videoUrl: item.videoUrl.trim(),
+            caption: typeof item.caption === 'string' ? item.caption.trim().slice(0, 2200) : '',
+            cloudinaryPublicId:
+              typeof item.cloudinaryPublicId === 'string'
+                ? item.cloudinaryPublicId.trim()
+                : undefined,
+          }))
+      : [];
+
+    const store = readQueueStore();
+    const prev = store[accountId];
+    store[accountId] = {
+      accountId,
+      accountName: typeof body.accountName === 'string' ? body.accountName.trim() : accountId,
+      facebookPageId: typeof body.facebookPageId === 'string' ? body.facebookPageId.trim() : '',
+      instagramBusinessId:
+        typeof body.instagramBusinessId === 'string' ? body.instagramBusinessId.trim() : '',
+      accessToken: typeof body.accessToken === 'string' ? body.accessToken.trim() : '',
+      platforms:
+        body.platforms === 'facebook' || body.platforms === 'instagram' ? body.platforms : 'both',
+      dailyPostTimeIst:
+        typeof body.dailyPostTimeIst === 'string' ? body.dailyPostTimeIst.trim() : '10:00',
+      autoPublishEnabled: Boolean(body.autoPublishEnabled),
+      autoDeleteFromCloudinary: body.autoDeleteFromCloudinary !== false,
+      cloudinaryCloudName:
+        typeof body.cloudinaryCloudName === 'string' ? body.cloudinaryCloudName.trim() : '',
+      cloudinaryApiKey:
+        typeof body.cloudinaryApiKey === 'string' ? body.cloudinaryApiKey.trim() : '',
+      cloudinaryApiSecret:
+        typeof body.cloudinaryApiSecret === 'string' ? body.cloudinaryApiSecret.trim() : '',
+      items,
+      lastPublishedAt: prev?.lastPublishedAt,
+      lastPublishedCardId: prev?.lastPublishedCardId,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const saved = writeQueueStore(store);
+    res.json({
+      success: true,
+      savedToDisk: saved,
+      accountId,
+      queuedCount: items.length,
+      autoPublishEnabled: store[accountId].autoPublishEnabled,
+    });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to sync account auto-publish queue.',
+    });
+  }
+}
+
+function handleQueueStatus(_req: Request, res: Response): void {
+  const store = readQueueStore();
+  // Never return secrets/tokens in status response
+  const summary = Object.values(store).map((entry) => ({
+    accountId: entry.accountId,
+    accountName: entry.accountName,
+    queuedCount: entry.items.length,
+    autoPublishEnabled: entry.autoPublishEnabled,
+    dailyPostTimeIst: entry.dailyPostTimeIst,
+    platforms: entry.platforms,
+    hasMetaToken: Boolean(entry.accessToken),
+    hasPageId: Boolean(entry.facebookPageId),
+    hasIgId: Boolean(entry.instagramBusinessId),
+    lastPublishedAt: entry.lastPublishedAt,
+    lastPublishedCardId: entry.lastPublishedCardId,
+    updatedAt: entry.updatedAt,
+  }));
+  res.json({ ok: true, accounts: summary });
 }
 
 async function handleCronDailyPublish(req: Request, res: Response): Promise<void> {
@@ -339,6 +584,126 @@ async function handleCronDailyPublish(req: Request, res: Response): Promise<void
     }
   }
 
+  const store = readQueueStore();
+  const entries = Object.values(store).filter(
+    (e) =>
+      e.autoPublishEnabled &&
+      e.accessToken &&
+      (e.facebookPageId || e.instagramBusinessId) &&
+      e.items.length > 0
+  );
+
+  // Path 1: Multi-account queue (separate Meta & Cloudinary per brand!)
+  if (entries.length > 0) {
+    const report: Array<{
+      accountId: string;
+      accountName: string;
+      cardId?: string;
+      success: boolean;
+      results?: { facebook?: { id: string; status: string }; instagram?: { id: string; status: string } };
+      cloudinaryDeleted?: boolean;
+      errors?: string[];
+    }> = [];
+
+    for (const entry of entries) {
+      const nextItem = entry.items[0];
+      if (!nextItem) continue;
+
+      const wantFb = entry.platforms === 'both' || entry.platforms === 'facebook';
+      const wantIg = entry.platforms === 'both' || entry.platforms === 'instagram';
+      const results: {
+        facebook?: { id: string; status: string };
+        instagram?: { id: string; status: string };
+      } = {};
+      const errors: string[] = [];
+
+      try {
+        const validatedUrl = validatePublicVideoUrl(nextItem.videoUrl);
+
+        if (wantFb && entry.facebookPageId) {
+          try {
+            results.facebook = await publishFacebookReel({
+              pageId: entry.facebookPageId,
+              accessToken: entry.accessToken,
+              videoUrl: validatedUrl.toString(),
+              caption: nextItem.caption,
+            });
+          } catch (err) {
+            errors.push(`Facebook: ${err instanceof Error ? err.message : 'Failed'}`);
+          }
+        }
+
+        if (wantIg && entry.instagramBusinessId) {
+          try {
+            results.instagram = await publishInstagramReel({
+              igBusinessId: entry.instagramBusinessId,
+              accessToken: entry.accessToken,
+              videoUrl: validatedUrl.toString(),
+              caption: nextItem.caption,
+            });
+          } catch (err) {
+            errors.push(`Instagram: ${err instanceof Error ? err.message : 'Failed'}`);
+          }
+        }
+
+        const anyOk = Boolean(results.facebook || results.instagram);
+        let cloudinaryDeleted = false;
+
+        if (anyOk) {
+          // Shift published card out of queue
+          entry.items.shift();
+          entry.lastPublishedAt = new Date().toISOString();
+          entry.lastPublishedCardId = nextItem.cardId;
+          entry.updatedAt = new Date().toISOString();
+
+          // Auto-delete from Cloudinary immediately after publish finishes
+          const stillProcessing = results.instagram?.status === 'processing';
+          if (entry.autoDeleteFromCloudinary && nextItem.cloudinaryPublicId && !stillProcessing) {
+            const del = await destroyCloudinaryVideo({
+              cloudName: entry.cloudinaryCloudName,
+              apiKey: entry.cloudinaryApiKey,
+              apiSecret: entry.cloudinaryApiSecret,
+              publicId: nextItem.cloudinaryPublicId,
+            });
+            cloudinaryDeleted = del.success;
+            if (!del.success && del.error) {
+              errors.push(`Cloudinary cleanup: ${del.error}`);
+            }
+          }
+        }
+
+        report.push({
+          accountId: entry.accountId,
+          accountName: entry.accountName,
+          cardId: nextItem.cardId,
+          success: anyOk,
+          results,
+          cloudinaryDeleted,
+          errors: errors.length > 0 ? errors : undefined,
+        });
+      } catch (err) {
+        report.push({
+          accountId: entry.accountId,
+          accountName: entry.accountName,
+          cardId: nextItem.cardId,
+          success: false,
+          errors: [err instanceof Error ? err.message : 'Failed'],
+        });
+      }
+    }
+
+    writeQueueStore(store);
+    res.json({
+      success: report.some((r) => r.success),
+      mode: 'multi-account-queue',
+      processedAccounts: report.length,
+      report,
+      executedAt: new Date().toISOString(),
+    });
+    return;
+  }
+
+  // Path 2: Single-account env-var fallback
   const accessToken = process.env.META_ACCESS_TOKEN?.trim() || '';
   const facebookPageId = process.env.META_PAGE_ID?.trim() || '';
   const instagramBusinessId = process.env.META_IG_BUSINESS_ID?.trim() || '';
@@ -350,7 +715,7 @@ async function handleCronDailyPublish(req: Request, res: Response): Promise<void
       success: false,
       skipped: true,
       message:
-        'Cron endpoint is active. Configure META_ACCESS_TOKEN, META_DEFAULT_VIDEO_URL, and META_PAGE_ID or META_IG_BUSINESS_ID in server environment variables to run unattended daily publishes.',
+        'No queued auto-publish accounts ready yet. Open Meta & Cloudinary settings on each brand tab, enable Daily Auto-Publish, upload videos (saved to Cloudinary), and click Sync Auto-Publish Queue.',
     });
     return;
   }
@@ -391,6 +756,7 @@ async function handleCronDailyPublish(req: Request, res: Response): Promise<void
 
     res.json({
       success: Boolean(results.facebook || results.instagram),
+      mode: 'env-fallback',
       results,
       errors: errors.length > 0 ? errors : undefined,
       executedAt: new Date().toISOString(),
@@ -403,132 +769,32 @@ async function handleCronDailyPublish(req: Request, res: Response): Promise<void
   }
 }
 
-async function handleGenerateVariation(req: Request, res: Response): Promise<void> {
-  try {
-    const body = req.body as {
-      brandName?: string;
-      website?: string;
-      description?: string;
-      targetAudience?: string;
-      currentAngle?: string;
-      currentTopic?: string;
-    };
-
-    const brandName = typeof body.brandName === 'string' ? body.brandName.trim().slice(0, 80) : '';
-    const website = typeof body.website === 'string' ? body.website.trim().slice(0, 120) : '';
-    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 1000) : '';
-    const targetAudience = typeof body.targetAudience === 'string' ? body.targetAudience.trim().slice(0, 300) : '';
-    const angle = typeof body.currentAngle === 'string' ? body.currentAngle.trim().slice(0, 100) : 'Viral Hook';
-    const topic = typeof body.currentTopic === 'string' ? body.currentTopic.trim().slice(0, 120) : '';
-
-    if (!brandName) {
-      res.status(400).json({ error: 'brandName is required.' });
-      return;
-    }
-
-    const ai = getGeminiClient();
-
-    const prompt = [
-      `Write ONE fresh, high-retention 30-second vertical Reel voice-over script in natural spoken conversational DEVANAGARI HINDI (देवनागरी हिंदी लिपि ONLY, NOT Roman Hinglish) for the brand below.`,
-      `Brand: ${brandName}`,
-      website ? `Website: ${website}` : '',
-      description ? `Details: ${description}` : '',
-      targetAudience ? `Audience: ${targetAudience}` : '',
-      `Content Angle: ${angle}`,
-      topic ? `Topic Focus: ${topic}` : '',
-      '',
-      'Strict rules:',
-      '1. vocalScript: 65 to 80 words ONLY in pure DEVANAGARI HINDI (देवनागरी हिंदी). Keep only the brand name and website URL in English letters so it reads clearly. Direct final voice-over ready to speak. STRICTLY NO [Visual], [Scene], [Camera], [दृश्य], parentheses directions, bullet points, or emojis. Start with a sharp viral hook and end with a clear CTA mentioning the brand name and website.',
-      '2. title: English-Hinglish mix SEO title with high-ranking keywords and the exact Brand Name. No hashtags inside title.',
-      '3. hashtags: Array of EXACTLY 2 trending relevant hashtags starting with #.',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: prompt,
-      system_instruction:
-        'You are a top Indian short-form video scriptwriter specializing in viral 30-second Devanagari Hindi (देवनागरी हिंदी) voice-over reels that sound natural, emotional, and high-converting.',
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            vocalScript: { type: 'string' },
-            title: { type: 'string' },
-            hashtags: {
-              type: 'array',
-              items: { type: 'string' },
-            },
-          },
-          required: ['vocalScript', 'title', 'hashtags'],
-        },
-      },
-    });
-
-    const rawJson = interaction.output_text?.trim();
-    if (!rawJson) {
-      res.status(502).json({ error: 'Model returned an empty response.' });
-      return;
-    }
-
-    const parsed = JSON.parse(rawJson) as {
-      vocalScript?: string;
-      title?: string;
-      hashtags?: string[];
-    };
-
-    const vocalScript = sanitizeVocalOutput(parsed.vocalScript || '');
-    const title = (parsed.title || '').replace(/#[\w-]+/g, '').trim();
-    const tags = Array.isArray(parsed.hashtags)
-      ? parsed.hashtags
-          .map((t) => (t.startsWith('#') ? t.trim() : `#${t.trim()}`))
-          .filter((t) => t.length > 1)
-          .slice(0, 2)
-      : [];
-
-    while (tags.length < 2) {
-      tags.push(tags.length === 0 ? `#${brandName.replace(/[^a-zA-Z0-9]/g, '') || 'Brand'}` : '#ReelsIndia');
-    }
-
-    if (!vocalScript || !title) {
-      res.status(502).json({ error: 'Generated variation was incomplete. Please try again.' });
-      return;
-    }
-
-    res.json({
-      vocalScript,
-      title,
-      hashtags: [tags[0], tags[1]],
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to generate script variation.';
-    const status = message.includes('GEMINI_API_KEY') ? 503 : 500;
-    res.status(status).json({ error: message });
-  }
-}
-
 async function startServer(): Promise<void> {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '5mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, geminiConfigured: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/cloudinary/delete', (req, res) => {
+    void handleCloudinaryDelete(req, res);
   });
 
   app.post('/api/meta/publish', (req, res) => {
     void handleMetaPublish(req, res);
   });
 
-  app.all('/api/cron/daily-publish', (req, res) => {
-    void handleCronDailyPublish(req, res);
+  app.post('/api/queue/sync', (req, res) => {
+    handleQueueSync(req, res);
   });
 
-  app.post('/api/generate-variation', (req, res) => {
-    void handleGenerateVariation(req, res);
+  app.get('/api/queue/status', (req, res) => {
+    handleQueueStatus(req, res);
+  });
+
+  app.all('/api/cron/daily-publish', (req, res) => {
+    void handleCronDailyPublish(req, res);
   });
 
   if (process.env.NODE_ENV === 'production') {

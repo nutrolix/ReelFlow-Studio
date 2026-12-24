@@ -7,6 +7,9 @@ export interface MetaSettings {
   publicVideoBaseUrl: string;
   cloudinaryCloudName: string;
   cloudinaryUploadPreset: string;
+  cloudinaryApiKey: string;
+  cloudinaryApiSecret: string;
+  autoDeleteFromCloudinary: boolean;
   autoPublishEnabled: boolean;
   dailyPostTimeIst: string; // e.g., "10:00"
   targetPlatforms: 'both' | 'facebook' | 'instagram';
@@ -32,9 +35,9 @@ export interface ScriptCard {
   index: number; // 1 to 500
   angle: string;
   topic: string;
-  vocalScript: string; // pure spoken Hindi/Hinglish voice-over (~65-80 words, no stage directions)
-  title: string; // English-Hinglish SEO title including Brand Name
-  hashtags: [string, string]; // exactly 2 relevant trending hashtags
+  vocalScript: string;
+  title: string;
+  hashtags: [string, string];
   wordCount: number;
   estimatedSeconds: number;
   vocalCopied: boolean;
@@ -49,6 +52,9 @@ export interface ScriptCard {
   videoSizeBytes?: number;
   videoUploadedAt?: number;
   videoPublicUrl?: string;
+  cloudinaryPublicId?: string;
+  cloudinaryCloudName?: string;
+  cloudinaryDeletedAt?: number;
   scheduledDate?: string;
   publishedAt?: number;
   publishedPlatforms?: string[];
@@ -74,6 +80,9 @@ export interface CardStatePatch {
   videoSizeBytes?: number;
   videoUploadedAt?: number;
   videoPublicUrl?: string;
+  cloudinaryPublicId?: string;
+  cloudinaryCloudName?: string;
+  cloudinaryDeletedAt?: number;
   scheduledDate?: string;
   publishedAt?: number;
   publishedPlatforms?: string[];
@@ -104,6 +113,8 @@ export interface MetaPublishResponse {
     facebook?: { id: string; status: string };
     instagram?: { id: string; status: string };
   };
+  cloudinaryDeleted?: boolean;
+  cloudinaryDeleteError?: string;
   errors?: string[];
   error?: string;
   details?: string;

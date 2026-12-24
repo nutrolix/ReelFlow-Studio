@@ -789,3 +789,40 @@ export function getBaseCardsForAccount(account: BrandAccount): ScriptCard[] {
   baseDeckCache.set(cacheKey, cards);
   return cards;
 }
+
+// 100% free, instant, offline local remix generator (zero AI API needed)
+export function generateFreshLocalVariation(
+  account: BrandAccount,
+  currentCard: ScriptCard
+): Pick<ScriptCard, 'vocalScript' | 'title' | 'hashtags' | 'wordCount' | 'estimatedSeconds'> {
+  const bp = getBlueprintForAccount(account);
+  const rand = (max: number) => Math.floor(Math.random() * max);
+
+  let vocalScript = currentCard.vocalScript;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const hook = bp.hooks[rand(bp.hooks.length)];
+    const problem = bp.problems[rand(bp.problems.length)];
+    const solution = bp.solutions[rand(bp.solutions.length)];
+    const proof = bp.proofs[rand(bp.proofs.length)];
+    const cta = bp.ctas[rand(bp.ctas.length)];
+    const candidate = sanitizeVocalScript(`${hook} ${problem} ${solution} ${proof} ${cta}`);
+    if (candidate !== currentCard.vocalScript) {
+      vocalScript = candidate;
+      break;
+    }
+  }
+
+  const nextTopic = bp.titleTopics[rand(bp.titleTopics.length)];
+  const nextPattern = bp.titlePatterns[rand(bp.titlePatterns.length)];
+  const title = nextPattern.replace('{topic}', nextTopic);
+  const tags = bp.hashtagPairs[rand(bp.hashtagPairs.length)];
+  const wordCount = countWords(vocalScript);
+
+  return {
+    vocalScript,
+    title,
+    hashtags: [tags[0], tags[1]],
+    wordCount,
+    estimatedSeconds: estimateSeconds(wordCount),
+  };
+}

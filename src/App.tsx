@@ -29,11 +29,14 @@ import { ScriptCardItem } from './components/ScriptCardItem';
 import { ToastStack } from './components/ToastStack';
 import { getBrandTheme } from './lib/brandTheme';
 import {
+  canUploadToCloudinary,
+  deleteVideoFromCloudinary,
+  uploadVideoToCloudinary,
+} from './lib/cloudinary';
+import {
   CARDS_PER_ACCOUNT,
-  countWords,
-  estimateSeconds,
+  generateFreshLocalVariation,
   getBaseCardsForAccount,
-  sanitizeVocalScript,
   slugifyFilename,
 } from './lib/scriptGenerator';
 import {
@@ -272,6 +275,32 @@ export default function App() {
     []
   );
 
+  // Auto-delete a card's video from Cloudinary if enabled and present
+  const cleanupCardCloudinary = useCallback(
+    async (card: ScriptCard, reasonLabel: string) => {
+      if (!activeAccount || !card.cloudinaryPublicId) return;
+      if (activeAccount.metaSettings.autoDeleteFromCloudinary === false) return;
+      const res = await deleteVideoFromCloudinary({
+        cloudName: card.cloudinaryCloudName || activeAccount.metaSettings.cloudinaryCloudName,
+        apiKey: activeAccount.metaSettings.cloudinaryApiKey,
+        apiSecret: activeAccount.metaSettings.cloudinaryApiSecret,
+        publicId: card.cloudinaryPublicId,
+      });
+      if (res.success) {
+        updateCard(card.accountId, card.id, {
+          cloudinaryPublicId: undefined,
+          cloudinaryCloudName: undefined,
+          videoPublicUrl: undefined,
+          cloudinaryDeletedAt: Date.now(),
+        });
+        addToast(`Video auto-deleted from Cloudinary (${reasonLabel}).`, 'info');
+      } else if (res.error) {
+        addToast(`Cloudinary cleanup skipped: ${res.error}`, 'error');
+      }
+    },
+    [activeAccount, updateCard, addToast]
+  );
+
   const handleCopyVocal = useCallback(
     (card: ScriptCard) => {
       void copyTextToClipboard(card.vocalScript);
@@ -285,6 +314,7 @@ export default function App() {
       updateCard(card.accountId, card.id, patch);
 
       if (willComplete) {
+        void cleanupCardCloudinary(card, 'card completed');
         addToast(
           `Card #${String(card.index).padStart(3, '0')} moved to Completed / Deleted folder.`,
           'success',
@@ -297,7 +327,7 @@ export default function App() {
         addToast(`Vocal copied for Card #${String(card.index).padStart(3, '0')}.`, 'success');
       }
     },
-    [updateCard, addToast]
+    [updateCard, cleanupCardCloudinary, addToast]
   );
 
   const handleCopyTitle = useCallback(
@@ -314,6 +344,7 @@ export default function App() {
       updateCard(card.accountId, card.id, patch);
 
       if (willComplete) {
+        void cleanupCardCloudinary(card, 'card completed');
         addToast(
           `Card #${String(card.index).padStart(3, '0')} moved to Completed / Deleted folder.`,
           'success',
@@ -326,7 +357,7 @@ export default function App() {
         addToast(`Title & 2 hashtags copied for Card #${String(card.index).padStart(3, '0')}.`, 'success');
       }
     },
-    [updateCard, addToast]
+    [updateCard, cleanupCardCloudinary, addToast]
   );
 
   const handleUploadVideo = useCallback(
@@ -354,15 +385,43 @@ export default function App() {
           }
         }
 
-        updateCard(card.accountId, card.id, {
+        const basePatch: CardStatePatch = {
           videoFileName: seoFileName,
           videoMimeType: file.type || 'video/mp4',
           videoSizeBytes: file.size,
           videoUploadedAt: Date.now(),
-        });
+        };
+
+        // Auto-upload to this account's Cloudinary when configured
+        if (activeAccount && canUploadToCloudinary(activeAccount.metaSettings)) {
+          try {
+            const uploaded = await uploadVideoToCloudinary({
+              blob: file,
+              fileName: seoFileName,
+              cloudName: activeAccount.metaSettings.cloudinaryCloudName,
+              uploadPreset: activeAccount.metaSettings.cloudinaryUploadPreset,
+              folder: `reelflow/${activeAccount.id}`,
+            });
+            basePatch.videoPublicUrl = uploaded.secureUrl;
+            basePatch.cloudinaryPublicId = uploaded.publicId;
+            basePatch.cloudinaryCloudName = uploaded.cloudName;
+            basePatch.cloudinaryDeletedAt = undefined;
+          } catch (cloudErr) {
+            addToast(
+              `Saved locally, but Cloudinary upload failed: ${
+                cloudErr instanceof Error ? cloudErr.message : 'Check preset'
+              }`,
+              'error'
+            );
+          }
+        }
+
+        updateCard(card.accountId, card.id, basePatch);
         await refreshStorageStats();
         addToast(
-          syncedFolder
+          basePatch.cloudinaryPublicId
+            ? `Video saved locally & uploaded to Cloudinary (auto-deletes after publish/done).`
+            : syncedFolder
             ? `Saved video locally & synced to folder "${folderHandle?.name}".`
             : `Video saved locally (${formatBytes(file.size)}).`,
           'success'
@@ -371,7 +430,7 @@ export default function App() {
         addToast(err instanceof Error ? err.message : 'Failed to store video locally.', 'error');
       }
     },
-    [folderHandle, updateCard, refreshStorageStats, addToast]
+    [activeAccount, folderHandle, updateCard, refreshStorageStats, addToast]
   );
 
   const handleDownloadVideo = useCallback(
@@ -414,12 +473,16 @@ export default function App() {
   const handleRemoveVideo = useCallback(
     async (card: ScriptCard) => {
       try {
+        await cleanupCardCloudinary(card, 'video removed');
         await deleteVideoBlob(card.id);
         updateCard(card.accountId, card.id, {
           videoFileName: undefined,
           videoMimeType: undefined,
           videoSizeBytes: undefined,
           videoUploadedAt: undefined,
+          videoPublicUrl: undefined,
+          cloudinaryPublicId: undefined,
+          cloudinaryCloudName: undefined,
         });
         await refreshStorageStats();
         addToast(`Removed video from Card #${String(card.index).padStart(3, '0')}.`, 'info');
@@ -427,48 +490,21 @@ export default function App() {
         addToast('Failed to remove video from local storage.', 'error');
       }
     },
-    [updateCard, refreshStorageStats, addToast]
+    [cleanupCardCloudinary, updateCard, refreshStorageStats, addToast]
   );
 
   const handleGenerateAiVariation = useCallback(
     async (card: ScriptCard) => {
       if (!activeAccount) return;
-      try {
-        const res = await fetch('/api/generate-variation', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            brandName: activeAccount.name,
-            website: activeAccount.website,
-            description: activeAccount.description,
-            targetAudience: activeAccount.targetAudience,
-            currentAngle: card.angle,
-            currentTopic: card.topic,
-          }),
-        });
-        const data = (await res.json()) as {
-          vocalScript?: string;
-          title?: string;
-          hashtags?: [string, string];
-          error?: string;
-        };
-        if (!res.ok || !data.vocalScript || !data.title) {
-          throw new Error(data.error || 'AI generation failed.');
-        }
-        const cleaned = sanitizeVocalScript(data.vocalScript);
-        const wc = countWords(cleaned);
-        updateCard(card.accountId, card.id, {
-          vocalScript: cleaned,
-          title: data.title,
-          hashtags: data.hashtags || card.hashtags,
-          wordCount: wc,
-          estimatedSeconds: estimateSeconds(wc),
-          aiEnhanced: true,
-        });
-        addToast(`Fresh Devanagari script generated for Card #${String(card.index).padStart(3, '0')}.`, 'success');
-      } catch (err) {
-        addToast(err instanceof Error ? err.message : 'Could not generate AI variation.', 'error');
-      }
+      const fresh = generateFreshLocalVariation(activeAccount, card);
+      updateCard(card.accountId, card.id, {
+        ...fresh,
+        aiEnhanced: true,
+      });
+      addToast(
+        `Fresh Devanagari script ready for Card #${String(card.index).padStart(3, '0')} (free, offline).`,
+        'success'
+      );
     },
     [activeAccount, updateCard, addToast]
   );
@@ -477,6 +513,7 @@ export default function App() {
     (card: ScriptCard) => {
       const prevStatus = card.status;
       updateCard(card.accountId, card.id, { status: 'deleted', deletedAt: Date.now() });
+      void cleanupCardCloudinary(card, 'card moved to deleted folder');
       addToast(
         `Card #${String(card.index).padStart(3, '0')} moved to Completed / Deleted folder.`,
         'info',
@@ -486,7 +523,7 @@ export default function App() {
         'Undo'
       );
     },
-    [updateCard, addToast]
+    [updateCard, cleanupCardCloudinary, addToast]
   );
 
   const handleRestore = useCallback(
@@ -503,6 +540,7 @@ export default function App() {
 
   const handlePermanentDelete = useCallback(
     (card: ScriptCard) => {
+      void cleanupCardCloudinary(card, 'card permanently deleted');
       void deleteVideoBlob(card.id).then(() => refreshStorageStats());
       setOverrides((prev) => {
         const accountMap = prev[card.accountId] ? { ...prev[card.accountId] } : {};
@@ -511,7 +549,7 @@ export default function App() {
       });
       addToast(`Cleared saved state & video for Card #${String(card.index).padStart(3, '0')}.`, 'info');
     },
-    [refreshStorageStats, addToast]
+    [cleanupCardCloudinary, refreshStorageStats, addToast]
   );
 
   const handleCreateAccount = (newAccount: BrandAccount) => {
@@ -563,18 +601,97 @@ export default function App() {
     addToast('Card script & SEO metadata updated.', 'success');
   };
 
-  const handlePublished = (
+  const handleCloudinaryUploaded = (
     cardId: string,
-    payload: { publicUrl: string; platforms: string[]; postIds: Record<string, string> }
+    secureUrl: string,
+    publicId: string,
+    cloudName: string
   ) => {
     if (!activeAccount) return;
     updateCard(activeAccount.id, cardId, {
-      videoPublicUrl: payload.publicUrl,
+      videoPublicUrl: secureUrl,
+      cloudinaryPublicId: publicId,
+      cloudinaryCloudName: cloudName,
+      cloudinaryDeletedAt: undefined,
+    });
+    addToast('Video uploaded to Cloudinary and ready for Meta Reels.', 'success');
+  };
+
+  const handlePublished = (
+    cardId: string,
+    payload: {
+      publicUrl: string;
+      platforms: string[];
+      postIds: Record<string, string>;
+      cloudinaryDeleted?: boolean;
+      cloudinaryDeleteError?: string;
+    }
+  ) => {
+    if (!activeAccount) return;
+    updateCard(activeAccount.id, cardId, {
+      videoPublicUrl: payload.cloudinaryDeleted ? undefined : payload.publicUrl,
+      ...(payload.cloudinaryDeleted
+        ? {
+            cloudinaryPublicId: undefined,
+            cloudinaryCloudName: undefined,
+            cloudinaryDeletedAt: Date.now(),
+          }
+        : {}),
       publishedAt: Date.now(),
       publishedPlatforms: payload.platforms,
       publishedPostIds: payload.postIds,
     });
-    addToast(`Reel published to ${payload.platforms.join(' & ')}.`, 'success');
+    addToast(
+      payload.cloudinaryDeleted
+        ? `Published to ${payload.platforms.join(' & ')} & deleted from Cloudinary.`
+        : `Reel published to ${payload.platforms.join(' & ')}.`,
+      'success'
+    );
+  };
+
+  const handleSyncQueue = async (account: BrandAccount, settings: MetaSettings) => {
+    const base = getBaseCardsForAccount(account);
+    const accOverrides = overrides[account.id] || {};
+    const readyItems = base
+      .map((card) => ({ ...card, ...(accOverrides[card.id] || {}) }))
+      .filter(
+        (c) =>
+          c.status === 'active' &&
+          !c.publishedAt &&
+          Boolean(c.videoPublicUrl && c.videoPublicUrl.startsWith('http'))
+      )
+      .map((c) => ({
+        cardId: c.id,
+        cardIndex: c.index,
+        videoUrl: c.videoPublicUrl!,
+        caption: `${c.title} ${c.hashtags[0]} ${c.hashtags[1]}`.trim(),
+        cloudinaryPublicId: c.cloudinaryPublicId,
+      }));
+
+    const res = await fetch('/api/queue/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accountId: account.id,
+        accountName: account.name,
+        facebookPageId: settings.facebookPageId,
+        instagramBusinessId: settings.instagramBusinessId,
+        accessToken: settings.accessToken,
+        platforms: settings.targetPlatforms,
+        dailyPostTimeIst: settings.dailyPostTimeIst,
+        autoPublishEnabled: settings.autoPublishEnabled,
+        autoDeleteFromCloudinary: settings.autoDeleteFromCloudinary,
+        cloudinaryCloudName: settings.cloudinaryCloudName,
+        cloudinaryApiKey: settings.cloudinaryApiKey,
+        cloudinaryApiSecret: settings.cloudinaryApiSecret,
+        items: readyItems,
+      }),
+    });
+    const data = (await res.json()) as { success?: boolean; error?: string; queuedCount?: number };
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Failed to sync auto-publish queue.');
+    }
+    addToast(`Synced ${data.queuedCount ?? readyItems.length} video(s) to ${account.name}'s auto-publish queue.`, 'success');
   };
 
   const handleLinkLocalFolder = async () => {
@@ -699,157 +816,133 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {/* Colourful Brand Hero Showcase Card */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
+        {/* Slim Colourful Brand Strip */}
         {activeAccount && (
           <section
-            className={`relative overflow-hidden rounded-3xl ${theme.heroGradient} ${theme.heroShadow} text-white p-6 sm:p-7`}
+            className={`relative overflow-hidden rounded-2xl ${theme.heroGradient} ${theme.heroShadow} text-white px-4 sm:px-5 py-3`}
           >
-            {/* Subtle decorative radial light orbs */}
-            <div className="pointer-events-none absolute -top-20 -right-16 w-72 h-72 rounded-full bg-white/15 blur-2xl" />
-            <div className="pointer-events-none absolute -bottom-24 -left-12 w-64 h-64 rounded-full bg-white/10 blur-2xl" />
+            <div className="pointer-events-none absolute -top-14 -right-10 w-44 h-44 rounded-full bg-white/15 blur-2xl" />
 
-            <div className="relative flex flex-col gap-5">
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex items-center flex-wrap gap-x-3 gap-y-1">
-                    <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                      {activeAccount.name}
-                    </h1>
-                    <a
-                      href={
-                        activeAccount.website.startsWith('http')
-                          ? activeAccount.website
-                          : `https://${activeAccount.website}`
-                      }
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-white/90 hover:text-white underline underline-offset-4 whitespace-nowrap"
-                    >
-                      {activeAccount.website}
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                    {!activeAccount.isDefault && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCustomAccount(activeAccount)}
-                        className="inline-flex items-center gap-1 text-xs text-white/80 hover:text-white underline cursor-pointer ml-1"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-xs sm:text-sm text-white/85 mt-1.5 font-hindi">
-                    500 यूनिक देवनागरी हिंदी रील्स स्क्रिप्ट्स · SEO टाइटल &amp; 2 हैशटैग · लोकल वीडियो स्टोरेज
-                  </p>
+            <div className="relative flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+              {/* Left: Brand name, website, compact inline counts & tiny progress bar */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+                <h1 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-white whitespace-nowrap">
+                  {activeAccount.name}
+                </h1>
+                <a
+                  href={
+                    activeAccount.website.startsWith('http')
+                      ? activeAccount.website
+                      : `https://${activeAccount.website}`
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-white/90 hover:text-white underline underline-offset-2 whitespace-nowrap"
+                >
+                  {activeAccount.website}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                {!activeAccount.isDefault && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCustomAccount(activeAccount)}
+                    className="inline-flex items-center gap-1 text-xs text-white/80 hover:text-white underline cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Remove
+                  </button>
+                )}
+
+                <span className="hidden sm:inline text-white/40" aria-hidden="true">|</span>
+
+                <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-xs text-white/90 font-medium tabular-nums">
+                  <span>{counts.activeCount} active</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{counts.archiveCount} done</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{counts.videoCount} videos</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{counts.publishedCount} published</span>
                 </div>
 
-                {/* Action Utility Cluster inside Hero */}
-                <div className="flex items-center flex-wrap gap-2">
-                  <div
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-white bg-white/15 backdrop-blur border border-white/25 rounded-xl font-mono tabular-nums whitespace-nowrap"
-                    title={
-                      storageInfo.quotaBytes > 0
-                        ? `Local IndexedDB usage: ${formatBytes(storageInfo.videoBytes)} across ${storageInfo.videoCount} videos (browser quota: ${formatBytes(storageInfo.quotaBytes)})`
-                        : `Local IndexedDB usage: ${formatBytes(storageInfo.videoBytes)} across ${storageInfo.videoCount} videos`
-                    }
-                  >
-                    <HardDrive className="w-3.5 h-3.5" />
-                    <span>
-                      {formatBytes(storageInfo.videoBytes)} · {storageInfo.videoCount} vid
-                    </span>
+                <div className="hidden md:flex items-center gap-2 ml-1">
+                  <div className="w-20 h-1.5 rounded-full bg-white/25 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${theme.progressBar}`}
+                      style={{
+                        width: `${Math.max(counts.progressPct, counts.archiveCount > 0 ? 4 : 0)}%`,
+                      }}
+                    />
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleLinkLocalFolder()}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border cursor-pointer transition-all whitespace-nowrap ${
-                      folderHandle
-                        ? 'bg-emerald-400/25 border-emerald-200/60 text-white hover:bg-emerald-400/35'
-                        : 'bg-white/15 border-white/25 text-white hover:bg-white/25'
-                    }`}
-                  >
-                    <FolderOpen className="w-3.5 h-3.5" />
-                    {folderHandle ? `Folder: ${folderHandle.name}` : 'Link Local Folder'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleExportBackup}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer transition-colors whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Export
-                  </button>
-
-                  <input
-                    ref={backupInputRef}
-                    type="file"
-                    accept="application/json,.json"
-                    onChange={(e) => void handleImportBackup(e)}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => backupInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer transition-colors whitespace-nowrap"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Import
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setMetaModalAccount(activeAccount)}
-                    className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl cursor-pointer transition-all whitespace-nowrap active:scale-95 ${theme.metaBtn}`}
-                  >
-                    <Settings2 className="w-3.5 h-3.5" />
-                    Meta Auto-Post
-                  </button>
+                  <span className="text-[11px] font-mono font-semibold text-white/95 tabular-nums whitespace-nowrap">
+                    {counts.progressPct}%
+                  </span>
                 </div>
               </div>
 
-              {/* Clean Metric Strip + Progress Bar */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-                <div className="rounded-2xl bg-white/12 backdrop-blur-sm px-4 py-3 border border-white/15">
-                  <div className="text-[11px] font-medium text-white/80">Active Scripts</div>
-                  <div className="text-xl font-bold font-mono tabular-nums text-white mt-0.5">
-                    {counts.activeCount}
-                  </div>
+              {/* Right: Crisp single-row utility controls */}
+              <div className="flex items-center flex-wrap xl:flex-nowrap gap-1.5 shrink-0">
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-white bg-white/15 border border-white/25 rounded-lg font-mono tabular-nums whitespace-nowrap"
+                  title={
+                    storageInfo.quotaBytes > 0
+                      ? `Local IndexedDB usage: ${formatBytes(storageInfo.videoBytes)} across ${storageInfo.videoCount} videos (quota: ${formatBytes(storageInfo.quotaBytes)})`
+                      : `Local IndexedDB usage: ${formatBytes(storageInfo.videoBytes)} across ${storageInfo.videoCount} videos`
+                  }
+                >
+                  <HardDrive className="w-3 h-3" />
+                  <span>
+                    {formatBytes(storageInfo.videoBytes)} · {storageInfo.videoCount} vid
+                  </span>
                 </div>
-                <div className="rounded-2xl bg-white/12 backdrop-blur-sm px-4 py-3 border border-white/15">
-                  <div className="text-[11px] font-medium text-white/80">Completed / Deleted</div>
-                  <div className="text-xl font-bold font-mono tabular-nums text-white mt-0.5">
-                    {counts.archiveCount}
-                  </div>
-                </div>
-                <div className="rounded-2xl bg-white/12 backdrop-blur-sm px-4 py-3 border border-white/15">
-                  <div className="text-[11px] font-medium text-white/80">Videos Attached</div>
-                  <div className="text-xl font-bold font-mono tabular-nums text-white mt-0.5">
-                    {counts.videoCount}
-                  </div>
-                </div>
-                <div className="rounded-2xl bg-white/12 backdrop-blur-sm px-4 py-3 border border-white/15">
-                  <div className="text-[11px] font-medium text-white/80">
-                    {metaConfigured ? 'Meta Connected' : 'Meta Pending'}
-                  </div>
-                  <div className="text-xl font-bold font-mono tabular-nums text-white mt-0.5">
-                    {counts.publishedCount} <span className="text-xs font-sans font-medium text-white/80">published</span>
-                  </div>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-3">
-                <div className="flex-1 h-2 rounded-full bg-white/20 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${theme.progressBar}`}
-                    style={{ width: `${Math.max(counts.progressPct, counts.archiveCount > 0 ? 2 : 0)}%` }}
-                  />
-                </div>
-                <span className="text-xs font-mono font-semibold text-white/95 tabular-nums whitespace-nowrap">
-                  {counts.progressPct}% done ({counts.archiveCount}/{mergedCards.length})
-                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleLinkLocalFolder()}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-all whitespace-nowrap ${
+                    folderHandle
+                      ? 'bg-emerald-400/25 border-emerald-200/60 text-white hover:bg-emerald-400/35'
+                      : 'bg-white/15 border-white/25 text-white hover:bg-white/25'
+                  }`}
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  {folderHandle ? `Folder: ${folderHandle.name}` : 'Link Folder'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-white/15 border border-white/25 rounded-lg hover:bg-white/25 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export
+                </button>
+
+                <input
+                  ref={backupInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={(e) => void handleImportBackup(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => backupInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-white/15 border border-white/25 rounded-lg hover:bg-white/25 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMetaModalAccount(activeAccount)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer transition-all whitespace-nowrap active:scale-95 ${theme.metaBtn}`}
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  {metaConfigured ? 'Meta Ready' : 'Meta Auto-Post'}
+                </button>
               </div>
             </div>
           </section>
@@ -1102,8 +1195,15 @@ export default function App() {
 
       <MetaSettingsModal
         account={metaModalAccount}
+        readyCloudCards={mergedCards.filter(
+          (c) =>
+            c.status === 'active' &&
+            !c.publishedAt &&
+            Boolean(c.videoPublicUrl && c.videoPublicUrl.startsWith('http'))
+        )}
         onClose={() => setMetaModalAccount(null)}
         onSave={handleSaveMetaSettings}
+        onSyncQueue={handleSyncQueue}
       />
 
       <EditCardModal
@@ -1119,6 +1219,7 @@ export default function App() {
         onOpenMetaSettings={() => {
           if (activeAccount) setMetaModalAccount(activeAccount);
         }}
+        onCloudinaryUploaded={handleCloudinaryUploaded}
         onPublished={handlePublished}
       />
 
