@@ -592,7 +592,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                 ) : (
                   <Instagram className="w-3.5 h-3.5 shrink-0" />
                 )}
-                {sharingIg ? 'Sharing...' : 'Share to IG'}
+                {sharingIg ? 'Publishing...' : instagramReady ? 'Post IG Reel' : 'Share to IG'}
               </button>
             )}
 

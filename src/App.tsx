@@ -1953,28 +1953,6 @@ export default function App() {
           addToast('Cloud video link copied to clipboard.', 'success');
         }}
         onDownloadVideo={handleDownloadVideo}
-        onNativeShare={async (card) => {
-          const caption = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`.trim();
-          const ok = await tryNativeVideoShare(card, caption);
-          if (ok) {
-            setIgShareCard(null);
-            return;
-          }
-          if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-            try {
-              await navigator.share({
-                title: card.title,
-                text: caption,
-                ...(card.videoPublicUrl ? { url: card.videoPublicUrl } : {}),
-              });
-              addToast('Shared link & caption! Tap "Share Done" to move card to Deleted.', 'info');
-            } catch (shareErr) {
-              if ((shareErr as { name?: string })?.name !== 'AbortError') {
-                addToast('Copy caption & tap Open IG App to share.', 'info');
-              }
-            }
-          }
-        }}
         onConfirmShared={handleConfirmInstagramShared}
         onOpenMetaSettings={() => {
           if (activeAccount) setMetaModalAccount(activeAccount);
