@@ -24,7 +24,9 @@ import {
 import { AddAccountModal } from './components/AddAccountModal';
 import { EditCardModal } from './components/EditCardModal';
 import { MetaSettingsModal } from './components/MetaSettingsModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PublishModal } from './components/PublishModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScriptCardItem } from './components/ScriptCardItem';
 import { ToastStack } from './components/ToastStack';
 import { getBrandTheme } from './lib/brandTheme';
@@ -803,15 +805,18 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Vibrant Primary Action */}
-          <button
-            type="button"
-            onClick={() => setShowAddAccount(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-slate-900 via-indigo-900 to-slate-900 rounded-xl hover:from-indigo-700 hover:to-violet-700 shadow-sm cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add Account
-          </button>
+          {/* Zone 3: Install App & Add Account */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setShowAddAccount(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-slate-900 via-indigo-900 to-slate-900 rounded-xl hover:from-indigo-700 hover:to-violet-700 shadow-sm cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Account
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1224,6 +1229,7 @@ export default function App() {
       />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <OfflineIndicator />
     </div>
   );
 }
