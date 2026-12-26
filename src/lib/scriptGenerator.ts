@@ -1,4 +1,8 @@
 import type { BrandAccount, ScriptCard } from '../types';
+import type { RichBrandPack } from './scripts/packTypes';
+import { FIXFLY_RICH_PACK } from './scripts/fixflyPack';
+import { TASKBILL_RICH_PACK } from './scripts/taskbillPack';
+import { MOTIONFLY_RICH_PACK } from './scripts/motionflyPack';
 
 export const CARDS_PER_ACCOUNT = 500;
 
@@ -1096,6 +1100,111 @@ function getBlueprintForAccount(account: BrandAccount): BrandBlueprint {
   return buildCustomBlueprint(account);
 }
 
+function getRichPackForAccount(account: BrandAccount): RichBrandPack | null {
+  if (account.id === 'fixfly') return FIXFLY_RICH_PACK;
+  if (account.id === 'taskbill') return TASKBILL_RICH_PACK;
+  if (account.id === 'motionflyai') return MOTIONFLY_RICH_PACK;
+  return null;
+}
+
+function isPreservedFirst40(account: BrandAccount, index: number): boolean {
+  return (account.id === 'taskbill' || account.id === 'motionflyai') && index <= 40;
+}
+
+function generateRichPackCard(
+  account: BrandAccount,
+  pack: RichBrandPack,
+  index: number,
+  usedHookInsight?: Set<string>,
+  usedScripts?: Set<string>,
+  usedTitles?: Set<string>
+): ScriptCard {
+  const offsetIndex = account.id === 'fixfly' ? index - 1 : index - 41;
+  const catCount = pack.categories.length;
+  const catIdx = offsetIndex % catCount;
+  const cat = pack.categories[catIdx];
+  const localIdx = Math.floor(offsetIndex / catCount);
+
+  const angle = cat.angles[localIdx % cat.angles.length];
+  const hLen = cat.hooks.length;
+  const iLen = cat.insights.length;
+  const tLen = cat.tips.length;
+
+  // 70% pure value/save/share/follow CTAs, 30% subtle brand tie-ins
+  const useBrandCta = index % 10 === 3 || index % 10 === 6 || index % 10 === 9;
+  const ctaPool = useBrandCta ? pack.brandCtas : pack.valueCtas;
+
+  let hIdx = (localIdx + catIdx * 3) % hLen;
+  let iIdx = (Math.floor(localIdx / hLen) + localIdx * 3 + catIdx * 5) % iLen;
+  let tIdx = (Math.floor(localIdx / 2) * 3 + localIdx + catIdx * 2) % tLen;
+  let cIdx = (localIdx * 5 + catIdx * 3 + (mix(index, 79) % ctaPool.length)) % ctaPool.length;
+
+  // Ensure zero repeated (hook, insight) pair inside the entire brand deck
+  if (usedHookInsight) {
+    let tries = 0;
+    while (usedHookInsight.has(`${catIdx}:${hIdx}:${iIdx}`) && tries < hLen * iLen) {
+      tries++;
+      iIdx = (iIdx + 1) % iLen;
+      if (tries % iLen === 0) hIdx = (hIdx + 1) % hLen;
+    }
+    usedHookInsight.add(`${catIdx}:${hIdx}:${iIdx}`);
+  }
+
+  let vocalScript = sanitizeVocalScript(
+    `${cat.hooks[hIdx]} ${cat.insights[iIdx]} ${cat.tips[tIdx]} ${ctaPool[cIdx]}`
+  );
+
+  if (usedScripts) {
+    let bump = 0;
+    while (usedScripts.has(vocalScript) && bump < 80) {
+      bump++;
+      tIdx = (tIdx + 1) % tLen;
+      cIdx = (cIdx + 1) % ctaPool.length;
+      vocalScript = sanitizeVocalScript(
+        `${cat.hooks[hIdx]} ${cat.insights[iIdx]} ${cat.tips[tIdx]} ${ctaPool[cIdx]}`
+      );
+    }
+    usedScripts.add(vocalScript);
+  }
+
+  let titleTopic = pick(cat.titleTopics, localIdx, 3, 73 + catIdx * 11);
+  let titlePattern = pick(pack.titlePatterns, offsetIndex, 3, 97);
+  let title = titlePattern.replace('{topic}', titleTopic);
+  let hashtags = pick(cat.hashtagPairs, localIdx, 1, 113 + catIdx * 7) as [string, string];
+
+  if (usedTitles) {
+    let titleKey = `${title} ${hashtags[0]} ${hashtags[1]}`;
+    let tBump = 1;
+    while (usedTitles.has(titleKey) && tBump < 40) {
+      hashtags = cat.hashtagPairs[(offsetIndex + tBump) % cat.hashtagPairs.length];
+      titleTopic = cat.titleTopics[(offsetIndex + tBump * 3) % cat.titleTopics.length];
+      titlePattern = pack.titlePatterns[(offsetIndex + tBump * 2) % pack.titlePatterns.length];
+      title = titlePattern.replace('{topic}', titleTopic);
+      titleKey = `${title} ${hashtags[0]} ${hashtags[1]}`;
+      tBump++;
+    }
+    usedTitles.add(titleKey);
+  }
+
+  const wordCount = countWords(vocalScript);
+
+  return {
+    id: `${account.id}-${String(index).padStart(3, '0')}`,
+    accountId: account.id,
+    index,
+    angle,
+    topic: titleTopic,
+    vocalScript,
+    title,
+    hashtags: [hashtags[0], hashtags[1]],
+    wordCount,
+    estimatedSeconds: estimateSeconds(wordCount),
+    vocalCopied: false,
+    titleCopied: false,
+    status: 'active',
+  };
+}
+
 // Guarantee pure spoken vocal text (strip any accidental bracketed directions)
 export function sanitizeVocalScript(text: string): string {
   return text
@@ -1108,6 +1217,10 @@ export function sanitizeVocalScript(text: string): string {
 export function generateSingleCard(account: BrandAccount, index: number): ScriptCard {
   if (account.id === 'nutrolix') {
     return generateNutrolixCard(account, index);
+  }
+  const richPack = getRichPackForAccount(account);
+  if (richPack && !isPreservedFirst40(account, index)) {
+    return generateRichPackCard(account, richPack, index);
   }
   const bp = getBlueprintForAccount(account);
   const i = index - 1;
@@ -1149,16 +1262,30 @@ export function generateSingleCard(account: BrandAccount, index: number): Script
 const baseDeckCache = new Map<string, ScriptCard[]>();
 
 export function getBaseCardsForAccount(account: BrandAccount): ScriptCard[] {
-  const cacheKey = `devanagari-v4:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
+  const cacheKey = `devanagari-v5:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
   const cached = baseDeckCache.get(cacheKey);
   if (cached) return cached;
 
   const bp = getBlueprintForAccount(account);
+  const richPack = getRichPackForAccount(account);
   const cards: ScriptCard[] = new Array(CARDS_PER_ACCOUNT);
   const usedScripts = new Set<string>();
   const usedTitles = new Set<string>();
+  const usedHookInsight = new Set<string>();
 
   for (let idx = 1; idx <= CARDS_PER_ACCOUNT; idx++) {
+    if (richPack && !isPreservedFirst40(account, idx)) {
+      cards[idx - 1] = generateRichPackCard(
+        account,
+        richPack,
+        idx,
+        usedHookInsight,
+        usedScripts,
+        usedTitles
+      );
+      continue;
+    }
+
     let card = generateSingleCard(account, idx);
     let bump = 1;
     if (account.id === 'nutrolix') {
@@ -1266,6 +1393,37 @@ export function generateFreshLocalVariation(
     }
     const nextTopic = cat.titleTopics[rand(cat.titleTopics.length)];
     const nextPattern = NUTROLIX_TITLE_PATTERNS[rand(NUTROLIX_TITLE_PATTERNS.length)];
+    const title = nextPattern.replace('{topic}', nextTopic);
+    const tags = cat.hashtagPairs[rand(cat.hashtagPairs.length)];
+    const wordCount = countWords(vocalScript);
+
+    return {
+      vocalScript,
+      title,
+      hashtags: [tags[0], tags[1]],
+      wordCount,
+      estimatedSeconds: estimateSeconds(wordCount),
+    };
+  }
+
+  const richPack = getRichPackForAccount(account);
+  if (richPack && !isPreservedFirst40(account, currentCard.index)) {
+    const cat = richPack.categories[rand(richPack.categories.length)];
+    const ctaPool = Math.random() < 0.7 ? richPack.valueCtas : richPack.brandCtas;
+    let vocalScript = currentCard.vocalScript;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const hook = cat.hooks[rand(cat.hooks.length)];
+      const insight = cat.insights[rand(cat.insights.length)];
+      const tip = cat.tips[rand(cat.tips.length)];
+      const cta = ctaPool[rand(ctaPool.length)];
+      const candidate = sanitizeVocalScript(`${hook} ${insight} ${tip} ${cta}`);
+      if (candidate !== currentCard.vocalScript) {
+        vocalScript = candidate;
+        break;
+      }
+    }
+    const nextTopic = cat.titleTopics[rand(cat.titleTopics.length)];
+    const nextPattern = richPack.titlePatterns[rand(richPack.titlePatterns.length)];
     const title = nextPattern.replace('{topic}', nextTopic);
     const tags = cat.hashtagPairs[rand(cat.hashtagPairs.length)];
     const wordCount = countWords(vocalScript);
