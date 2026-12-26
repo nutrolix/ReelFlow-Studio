@@ -49,15 +49,15 @@ export const DEFAULT_BRAND_ACCOUNTS: BrandAccount[] = [
     name: 'MotionFly Ai',
     website: 'www.motionflyai.com',
     description:
-      'Create high-level Motion Videos in 1 minute for FREE. No complex editing needed—just upload your voice-over or type your script and your video is ready. Convert raw videos into polished motion videos for free. Make your 1st video 100% FREE in Full HD without any watermark. Ideal for brand owners, shop owners, service businesses, reel makers, informative creators, YouTubers, Instagram reel makers, and product/service promotion.',
+      'Create high-level Full HD Motion Videos in 1 minute starting at just ₹9/video (Limited-Time Offer). No complex editing needed—just upload your voice-over or type your script and your Full HD video is ready without any watermark. Ideal for brand owners, shop owners, service businesses, reel makers, informative creators, YouTubers, Instagram reel makers, and product/service promotion.',
     targetAudience:
       'Instagram reel makers, YouTubers, brand owners, shop owners, service businesses, coaches, and informative content creators',
     keyPoints: [
-      'Create high-level Motion Videos in 1 minute for FREE',
+      'Create high-level Full HD Motion Videos in 1 minute',
+      'Start today at just ₹9/video (Limited-Time Offer)',
       'Zero complex editing — upload voice-over or type script',
-      'Convert raw videos into crisp motion videos for free',
-      '1st video 100% FREE in Full HD with no watermark',
-      'Try free first; make more only if you love the output',
+      'Convert raw videos into crisp Full HD motion videos',
+      'Clean Full HD export with no watermark',
       'Built for brand promotion, product reels, and educational creators',
     ],
     defaultHashtags: ['#MotionFlyAi', '#ReelEditing'],
