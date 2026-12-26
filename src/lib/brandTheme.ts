@@ -105,14 +105,37 @@ const SUNSET_THEME: BrandTheme = {
   metaBtn: 'bg-white text-rose-700 hover:bg-rose-50 shadow-sm',
 };
 
+const NUTROLIX_THEME: BrandTheme = {
+  heroGradient: 'bg-gradient-to-br from-green-600 via-emerald-600 to-lime-600',
+  heroShadow: 'shadow-lg shadow-green-600/20',
+  tabActive: 'bg-gradient-to-r from-green-600 to-lime-600 text-white shadow-sm shadow-green-600/25',
+  cardTopBar: 'bg-gradient-to-r from-green-600 via-emerald-500 to-lime-500',
+  cardHoverBorder: 'hover:border-green-400 hover:shadow-green-500/10',
+  vocalTint: 'bg-gradient-to-br from-lime-50/90 via-green-50/60 to-emerald-50/50 border-green-200/80',
+  vocalLabel: 'text-green-800',
+  vocalBtn: 'bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white shadow-sm shadow-green-600/20',
+  titleTint: 'bg-gradient-to-br from-amber-50/80 via-lime-50/50 to-green-50/40 border-amber-200/80',
+  titleLabel: 'text-amber-900',
+  titleBtn: 'bg-white text-green-800 border border-green-200 hover:bg-green-50 shadow-2xs',
+  hashtagText: 'text-green-700',
+  indexText: 'text-green-700',
+  angleText: 'text-emerald-700',
+  publishBtn: 'bg-gradient-to-r from-green-600 to-lime-600 hover:from-green-700 hover:to-lime-700 text-white shadow-sm shadow-lime-600/20',
+  progressBar: 'bg-gradient-to-r from-lime-200 via-yellow-200 to-white',
+  canvasTint: 'from-lime-100/70 via-slate-50 to-green-100/60',
+  metaBtn: 'bg-white text-green-800 hover:bg-green-50 shadow-sm',
+};
+
 export function getBrandTheme(account?: BrandAccount | null): BrandTheme {
   if (!account) return TASKBILL_THEME;
   if (account.id === 'taskbill') return TASKBILL_THEME;
   if (account.id === 'motionflyai') return MOTIONFLY_THEME;
   if (account.id === 'fixfly') return FIXFLY_THEME;
+  if (account.id === 'nutrolix') return NUTROLIX_THEME;
   const color = (account.accentColor || '').toUpperCase();
   if (color === '#7C3AED' || color === '#4F46E5') return MOTIONFLY_THEME;
-  if (color === '#0F766E' || color === '#15803D') return FIXFLY_THEME;
+  if (color === '#0F766E') return FIXFLY_THEME;
+  if (color === '#15803D') return NUTROLIX_THEME;
   if (color === '#B45309' || color === '#BE123C') return SUNSET_THEME;
   return TASKBILL_THEME;
 }

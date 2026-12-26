@@ -576,6 +576,416 @@ const FIXFLY_BLUEPRINT: BrandBlueprint = {
   ],
 };
 
+interface NutrolixCategoryPack {
+  name: string;
+  angles: string[];
+  hooks: string[];
+  facts: string[];
+  tips: string[];
+  titleTopics: string[];
+  hashtagPairs: [string, string][];
+}
+
+const NUTROLIX_CTAS: string[] = [
+  'ऐसे ही हेल्दी टिप्स के लिए न्यूट्रोलिक्स को फॉलो करें।',
+  'असली न्यूट्रिशन और फिटनेस के लिए अभी न्यूट्रोलिक्स को फॉलो करें।',
+  'अपनी हेल्थ को स्मार्ट बनाने के लिए न्यूट्रोलिक्स से जुड़ें।',
+  'सही खान-पान और फिट लाइफस्टाइल के लिए न्यूट्रोलिक्स को फॉलो करें।',
+];
+
+const NUTROLIX_TITLE_PATTERNS: string[] = [
+  '{topic} — Sach Jo Har Indian Ko Janna Chahiye | Nutrolix',
+  '{topic}: 30 Second Clean Nutrition Guide | Nutrolix',
+  'Stop This Daily Mistake! {topic} | Nutrolix',
+  'Healthy Indian Lifestyle: {topic} Tips | Nutrolix',
+  'Science Backed Fact: {topic} Explained | Nutrolix',
+  'Smart Daily Habit — {topic} | Nutrolix Wellness',
+  'Fit Body & Energy: {topic} Guide | Nutrolix',
+  'Zero Maida & Clean Eating: {topic} | Nutrolix',
+];
+
+const NUTROLIX_CATEGORIES: NutrolixCategoryPack[] = [
+  {
+    name: 'डाइट और खान-पान',
+    angles: ['डाइट और खान-पान', 'सही मील टाइमिंग', 'गट हेल्थ और पाचन', 'पोर्शन कंट्रोल'],
+    hooks: [
+      'क्या आप भी खाना खत्म करते ही एक बड़ा गिलास ठंडा पानी पी लेते हैं?',
+      'अक्सर रात नौ बजे के बाद पेट भरकर खाना खाकर सीधे सो जाते हैं?',
+      'आपका खाना कितना हेल्दी है, उससे ज़्यादा असर उसे चबाने की रफ्तार का पड़ता है।',
+      'क्या दोपहर का लंच करते ही आपको तेज़ नींद और भारीपन घेर लेता है?',
+      'बार-बार गैस, एसिडिटी और पेट फूलना सिर्फ दवाइयों से ठीक नहीं होने वाला।',
+      'सुबह खाली पेट गरम चाय पीने की आदत आपके पेट को चुपचाप नुकसान पहुंचा रही है।',
+      'क्या आप भी हर दिन एक ही जैसी थाली खाते हैं जिसमें सलाद गायब रहता है?',
+      'भूख से ज़्यादा खाना सिर्फ आदत नहीं, बल्कि दिमाग को देर से मिलने वाला सिग्नल है।',
+    ],
+    facts: [
+      'खाने के ठीक बाद ज़्यादा ठंडा पानी पीने से पाचन रस पतले होते हैं और भोजन धीरे पचता है। इससे गैस, पेट फूलना और सुस्ती बढ़ने लगती है।',
+      'रात होते-होते शरीर का मेटाबॉलिज़्म धीमा हो जाता है। देर रात भारी भोजन करने से पाचन बिगड़ता है और अतिरिक्त ऊर्जा पेट की चर्बी बनकर जमा होती है।',
+      'फोन देखते हुए जल्दी खाना निगलने से दिमाग को पेट भरने का सिग्नल नहीं मिल पाता, जिससे हम ज़रूरत से ज़्यादा कैलोरी खा लेते हैं।',
+      'हमारे पेट के अच्छे बैक्टीरिया को ज़िंदा रहने के लिए रोज़ाना फाइबर और दही जैसे फर्मेंटेड भोजन की सीधी ज़रूरत होती है।',
+      'सिर्फ कार्ब्स से भरी भारी दोपहर की थाली ब्लड शुगर को तेज़ी से उछालकर नीचे गिराती है, जिससे आंखों में आलस्य आने लगता है।',
+      'कम फाइबर वाला भोजन आंतों की सफाई को धीमा कर देता है, जिसकी वजह से कब्ज़, भारीपन और थकान बार-बार परेशान करते हैं।',
+      'सही समय पर हल्का और संतुलित भोजन करने से शरीर की अंदरूनी घड़ी संतुलित रहती है और दिन भर ऊर्जा एक समान बनी रहती है।',
+    ],
+    tips: [
+      'आज से हर निवाले को आराम से बीस बार चबाएं और पूरा गिलास पानी खाने के कम से कम आधे घंटे बाद ही लें।',
+      'अपनी थाली का आधा हिस्सा हरी सब्ज़ी और सलाद से भरें, चौथाई हिस्सा प्रोटीन और चौथाई हिस्सा साबुत अनाज रखें।',
+      'रात का खाना सोने से ढाई से तीन घंटे पहले हल्का लें और हर बड़े भोजन के बाद दस मिनट आराम से टहलें।',
+      'दोपहर के खाने के साथ घर की ताज़ी छाछ या सादा दही लें, इससे आंतों के अच्छे बैक्टीरिया मज़बूत होंगे।',
+      'खाते समय मोबाइल और टीवी दूर रखें, इससे पाचन बेहतर होगा और पोर्शन अपने आप सही संतुलन में रहेगा।',
+      'नाश्ते से पहले एक गिलास गुनगुना पानी पिएं और दिन के हर भोजन के बीच चार घंटे का साफ अंतर रखें।',
+    ],
+    titleTopics: [
+      'Indian Meal Timing Guide',
+      'Gut Health & Better Digestion',
+      'Water After Meals Truth',
+      'Smart Portion Control Plate',
+      'Stop Bloating & Acidity Naturally',
+      'Late Night Dinner Side Effects',
+      'Chew Slowly for Fat Loss',
+      'Afternoon Slump Diet Fix',
+    ],
+    hashtagPairs: [
+      ['#Nutrolix', '#GutHealthIndia'],
+      ['#Nutrolix', '#HealthyIndianDiet'],
+      ['#Nutrolix', '#CleanEating'],
+      ['#Nutrolix', '#DigestionTips'],
+    ],
+  },
+  {
+    name: 'जंक बनाम असली खाना',
+    angles: ['जंक बनाम असली खाना', 'नो मैदा नो पाम ऑयल', 'हिडन शुगर अलर्ट', 'स्मार्ट स्नैक स्वैप'],
+    hooks: [
+      'पैकेट पर लिखा होता है बेक्ड या हेल्दी, पर क्या आपने पीछे पाम ऑयल पढ़ा है?',
+      'सुबह की शुरुआत एक कप चाय और दो बिस्किट से करते हैं? तो तुरंत रुकिए!',
+      'दो मिनट में बनने वाले इंस्टेंट नूडल्स असल में आपके पेट का बड़ा नुकसान करते हैं।',
+      'बाज़ार से रंगीन फ्लेवर्ड दही लाकर उसे हेल्दी स्नैक समझकर खा रहे हैं?',
+      'एक गिलास पैक्ड जूस में कई बार कोल्ड ड्रिंक जितनी ही छिपी हुई चीनी होती है।',
+      'क्या आपको पता है कि एक सफेद ब्रेड टोस्ट चीनी जितना ही शुगर स्पाइक देता है?',
+      'डाइट नमकीन और रोस्टेड पैकेट भी कई बार आपके वज़न घटाने की राह रोक देते हैं।',
+      'चटपटी सॉस और मेयोनीज़ आपके घर के सादे खाने को भी जंक फूड बना सकती हैं।',
+    ],
+    facts: [
+      'ज़्यादातर पैकेज्ड चिप्स और बिस्किट मैदे, चीनी और सस्ते पाम ऑयल से बनते हैं। यह शरीर में सूजन, खराब कोलेस्ट्रॉल और अचानक शुगर स्पाइक बढ़ाते हैं।',
+      'मैदे में असली अनाज का फाइबर लगभग शून्य होता है, इसलिए यह तुरंत पचकर भूख और मीठा खाने की क्रेविंग तेज़ी से बढ़ा देता है।',
+      'बाज़ार के पैक्ड फलों के रस में फाइबर हटा दिया जाता है और सिर्फ तरल शुगर बचती है, जो सीधे लिवर पर अतिरिक्त दबाव डालती है।',
+      'एक छोटे कप फ्लेवर्ड दही और बाज़ार के ग्रेनोला में तीन से चार चम्मच तक अतिरिक्त चीनी और नकली रंग छिपे रहते हैं।',
+      'इंस्टेंट नूडल्स में भारी सोडियम और तला पाम ऑयल होता है, जिससे खाने के तुरंत बाद शरीर में ब्लोटिंग, तेज़ प्यास और भारी सुस्ती छाने लगती है।',
+      'रिफाइंड तेल में बार-बार तले स्नैक्स आपकी नसों और दिल की सेहत को कमज़ोर करते हैं और पेट के पास जिद्दी चर्बी तेज़ी से बढ़ाते हैं।',
+      'असली साबुत अनाज और बिना चीनी वाले साफ घर के स्नैक्स धीरे-धीरे पचकर शरीर को लंबे समय तक ताकत और स्थिर फोकस देते हैं।',
+    ],
+    tips: [
+      'शाम की भूख में तले पैकेट छोड़िए और भुना मखाना, रोस्टेड चना या एक मुट्ठी मेवे अपने बैग में रखिए।',
+      'मैदे वाली सफेद ब्रेड और नूडल्स की जगह साबुत अनाज की रोटी, ओट्स, दलिया या ताज़ा मल्टीग्रेन विकल्प ही हमेशा चुनिए।',
+      'फ्लेवर्ड दही छोड़ें, घर के सादे ताज़े दही में कटे मौसमी फल और चिया सीड्स डालकर असली सेहत और स्वाद पाएं।',
+      'पैक्ड मीठे जूस की बजाय पूरा ताज़ा मौसमी फल अच्छे से चबाकर खाएं, ताकि आपको भरपूर फाइबर और असली विटामिन मिलें।',
+      'चाय के साथ मीठे बिस्किट बंद करके भीगे बादाम, भुनी मूंगफली या बिना चीनी वाला साफ हेल्दी स्नैक ही रोज़ लें।',
+      'हमेशा नो मैदा, नो पाम ऑयल और नो एडेड शुगर वाला साफ और असली भोजन ही अपनी थाली में रखें।',
+    ],
+    titleTopics: [
+      'Zero Maida Smart Food Swaps',
+      'Hidden Palm Oil in Snacks',
+      'Biscuit & Chai Morning Mistake',
+      'Packed Juice vs Whole Fruit',
+      'Instant Noodles Health Truth',
+      'Flavored Curd Hidden Sugar',
+      'White Bread vs Whole Grains',
+      'Clean Evening Snack Ideas',
+    ],
+    hashtagPairs: [
+      ['#Nutrolix', '#NoPalmOil'],
+      ['#Nutrolix', '#ZeroMaida'],
+      ['#Nutrolix', '#SugarFreeLiving'],
+      ['#Nutrolix', '#HealthySwaps'],
+    ],
+  },
+  {
+    name: 'प्रोटीन और मसल्स',
+    angles: ['प्रोटीन और मसल्स', 'डेली प्रोटीन टारगेट', 'वेज प्रोटीन स्रोत', 'मसल रिकवरी'],
+    hooks: [
+      'रोज़ एक कटोरी पतली दाल पीकर सोच रहे हैं कि आपका प्रोटीन पूरा हो गया?',
+      'अगर सुबह ग्यारह बजे ही फिर से ज़ोरों की भूख और सुस्ती आती है, तो यह सुनिए।',
+      'क्या वाकई सिर्फ व्हे प्रोटीन से बॉडी बनती है और प्लांट प्रोटीन कमज़ोर होता है?',
+      'क्या आप जानते हैं कि आपकी मसल्स जिम में नहीं, बल्कि रात को सोते समय बनती हैं?',
+      'ज़्यादातर भारतीय थाली में रोटी और चावल तो भरपूर होते हैं, पर प्रोटीन आधा भी नहीं।',
+      'चालीस की उम्र के बाद शरीर की ताकत घटती नहीं, बल्कि प्रोटीन की कमी से गिरती है।',
+      'क्या वज़न घटाते समय आपकी मसल्स ढीली और चेहरा थका हुआ दिखने लगा है?',
+      'एक सामान्य स्वस्थ व्यक्ति को रोज़ कितना प्रोटीन चाहिए, ज़्यादातर लोग गलत जानते हैं।',
+    ],
+    facts: [
+      'एक कटोरी पकी दाल में सिर्फ पांच से सात ग्राम प्रोटीन होता है, जबकि मसल्स को हर किलो वज़न पर एक से डेढ़ ग्राम प्रोटीन चाहिए।',
+      'कार्ब्स से भरा नाश्ता शुगर तेज़ी से बढ़ाकर गिरा देता है, जिससे बार-बार भूख लगती है और दिन भर शरीर में थकान बनी रहती है।',
+      'सही मिश्रण वाले मटर, चावल और मूंग के प्लांट प्रोटीन में भी ज़रूरी अमीनो एसिड होते हैं और यह पेट पर काफी हल्का रहता है।',
+      'पर्याप्त प्रोटीन सिर्फ बॉडी बनाने वालों के लिए नहीं, बल्कि इम्यूनिटी, हार्मोन संतुलन, बालों और स्किन की मरम्मत के लिए भी ज़रूरी है।',
+      'डाइट करते समय प्रोटीन कम रखने से शरीर चर्बी के साथ-साथ कीमती मसल्स को भी तोड़कर कमज़ोरी पैदा करने लगता है।',
+      'रात के भोजन में हल्का प्रोटीन न होने से वर्कआउट और दिन भर की थकान के बाद मसल्स सही से रिपेयर नहीं हो पातीं।',
+      'हर भोजन में प्रोटीन शामिल करने से पेट देर तक भरा रहता है और अनचाही स्नैक क्रेविंग अपने आप घट जाती है।',
+    ],
+    tips: [
+      'नाश्ते में कम से कम बीस ग्राम प्रोटीन जोड़ें, जैसे पनीर भुर्जी, बेसन चीला, मूंग दाल चीला या स्प्राउट्स सलाद।',
+      'सिर्फ दाल पर न रुकें, साथ में पनीर, टोफू, सोया चंक्स, दही, सत्तू या हाई प्रोटीन आटा ज़रूर शामिल करें।',
+      'दाल को रोटी या चावल के साथ मिलाकर खाएं, ताकि शरीर को पूरा और संतुलित अमीनो एसिड प्रोफाइल मिल सके।',
+      'दिन भर की ज़रूरत एक बार में नहीं, बल्कि नाश्ते, लंच और डिनर में बराबर बांटकर पूरा करना सबसे असरदार है।',
+      'रात के डिनर में हल्का प्रोटीन जैसे पनीर, दही या दाल चीला लें ताकि सोते समय रिकवरी तेज़ हो सके।',
+      'अगर समय कम हो तो साफ बिना चीनी वाला हाई प्रोटीन मिक्स या प्लांट प्रोटीन स्मार्ट विकल्प बन सकता है।',
+    ],
+    titleTopics: [
+      'Daily Protein Intake India',
+      'Plant vs Whey Protein Truth',
+      'Why Dal Alone Is Not Enough',
+      'High Protein Indian Breakfast',
+      'Muscle Recovery Night Protein',
+      'Vegetarian Protein Food List',
+      'Protein Deficiency Signs Body',
+      'High Protein Atta Benefits',
+    ],
+    hashtagPairs: [
+      ['#Nutrolix', '#HighProteinIndia'],
+      ['#Nutrolix', '#PlantProtein'],
+      ['#Nutrolix', '#MuscleRecovery'],
+      ['#Nutrolix', '#VegetarianProtein'],
+    ],
+  },
+  {
+    name: 'जिम और फिटनेस',
+    angles: ['जिम और फिटनेस', 'फैट लॉस साइंस', 'प्री और पोस्ट वर्कआउट', 'डेली स्टेमिना'],
+    hooks: [
+      'तराज़ू पर वज़न दो किलो कम हुआ है? खुश होने से पहले फैट लॉस का सच जानिए।',
+      'क्या आप भी ज़्यादा पसीना बहाने को ज़्यादा चर्बी घटने की निशानी मानते हैं?',
+      'रोज़ सुबह खाली पेट एक घंटा दौड़कर क्या आप अपनी ही मसल्स घटा रहे हैं?',
+      'वर्कआउट के बाद कुछ न खाने की गलती आपकी पूरी मेहनत पर पानी फेर सकती है।',
+      'जिम में सिर्फ पेट की एक्सरसाइज करने से पेट की चर्बी अकेले कभी नहीं घटती।',
+      'क्या आपको पता है कि सिर्फ आठ हज़ार कदम रोज़ चलना कितनी बड़ी दवा है?',
+      'भारी डम्बल उठाना महिलाओं को चौड़ा नहीं, बल्कि मज़बूत और टोन्ड बनाता है।',
+      'अगर जिम जाने के दस मिनट बाद ही शरीर थक जाता है, तो अपना प्री-वर्कआउट सुधारें।',
+    ],
+    facts: [
+      'भूखे रहकर वज़न घटाने से चर्बी के साथ पानी और मसल्स भी कम होते हैं। असली फिटनेस हमेशा फैट लॉस और स्ट्रेंथ से आती है।',
+      'पसीना सिर्फ शरीर का तापमान ठंडा करने का तरीका है, फैट बर्न का पैमाना नहीं। ज़्यादा पसीने से पानी और मिनरल्स घटते हैं।',
+      'खाली पेट बहुत लंबा भारी कार्डियो करने से शरीर ऊर्जा के लिए आपकी मेहनत से बनी मसल्स को तोड़ने लगता है।',
+      'सिर्फ क्रंचेस करने से एक जगह की चर्बी नहीं जाती। चर्बी पूरे शरीर से नियमित कैलोरी संतुलन और एक्टिविटी से ही कम होती है।',
+      'वर्कआउट के बाद मसल्स के रेशे थके होते हैं; सही पोषण न मिलने पर रिकवरी धीमी पड़ जाती है और दर्द लंबे समय तक रहता है।',
+      'नियमित स्ट्रेंथ ट्रेनिंग आपका मेटाबॉलिज़्म बढ़ाती है, जिससे आराम करते समय भी शरीर पहले से ज़्यादा कैलोरी खर्च करता है।',
+      'अच्छी गति से रोज़ पैदल चलने से दिल मज़बूत होता है, ब्लड शुगर नियंत्रित रहता है और मानसिक तनाव तेज़ी से घटता है।',
+    ],
+    tips: [
+      'हफ्ते में कम से कम चार दिन स्ट्रेंथ ट्रेनिंग करें और रोज़ाना सात से दस हज़ार कदम चलने का लक्ष्य रखें।',
+      'वर्कआउट से तीस मिनट पहले एक केला या मुट्ठी भर भीगे मेवे लें ताकि शरीर को साफ और तुरंत ऊर्जा मिले।',
+      'कसरत खत्म होने के एक घंटे के भीतर प्रोटीन और पानी लें ताकि थकी मसल्स तेज़ी से मज़बूत हो सकें।',
+      'सिर्फ वज़न की मशीन नहीं, बल्कि कमर का नाप, कपड़ों की फिटिंग और अपने दिन भर के स्टेमिना को ट्रैक करें।',
+      'ज़्यादा पसीना आने पर सादे पानी के साथ चुटकी भर नमक और नींबू मिलाकर खोए इलेक्ट्रोलाइट वापस पाएं।',
+      'दो दिन भारी कसरत के बाद एक दिन हल्की स्ट्रेचिंग और आराम रखें, असली सुधार रिकवरी के दिन ही होता है।',
+    ],
+    titleTopics: [
+      'Fat Loss vs Weight Loss',
+      'Sweat Does Not Burn Fat',
+      'Pre & Post Workout Nutrition',
+      '10000 Steps Daily Benefits',
+      'Fasted Cardio Muscle Loss',
+      'Strength Training for Toning',
+      'Spot Reduction Myth Busted',
+      'Build Stamina Naturally',
+    ],
+    hashtagPairs: [
+      ['#Nutrolix', '#FatLossIndia'],
+      ['#Nutrolix', '#FitnessFactsHindi'],
+      ['#Nutrolix', '#WorkoutNutrition'],
+      ['#Nutrolix', '#StrengthTraining'],
+    ],
+  },
+  {
+    name: 'बाल और त्वचा',
+    angles: ['बाल और त्वचा', 'हेयर फॉल का सच', 'नेचुरल ग्लो डाइट', 'स्कैल्प न्यूट्रिशन'],
+    hooks: [
+      'महंगे सीरम और क्रीम लगाने के बाद भी चेहरे से पिंपल्स और डलनेस नहीं जा रही?',
+      'बायोटिन की गोलियां खाने के बाद भी बाल लगातार पतले और कमज़ोर क्यों हो रहे हैं?',
+      'सर्दियां नहीं हैं फिर भी त्वचा रूखी और खिंची हुई लगती है? कारण अंदर है।',
+      'बार-बार शैंपू बदलने की बजाय क्या आपने कभी अपनी प्लेट का प्रोटीन गिना है?',
+      'आंखों के नीचे काले घेरे सिर्फ नींद की नहीं, बल्कि इस पोषक तत्व की कमी भी हैं।',
+      'चेहरे की चमक महंगे फेशियल से नहीं, बल्कि आपकी रोज़ की गट हेल्थ से आती है।',
+      'क्या समय से पहले सफेद होते बाल और रूखी त्वचा आपको परेशान कर रही है?',
+      'रोज़ तला हुआ खाने से आपकी त्वचा की नमी और असली चमक कैसे गायब होती है?',
+    ],
+    facts: [
+      'ज़्यादा चीनी और मीठे पेय शरीर का कोलेजन तोड़ते हैं, जिससे त्वचा ढीली पड़ती है, दाने निकलते हैं और झुर्रियां जल्दी आती हैं।',
+      'हमारे बाल केराटिन प्रोटीन से बने होते हैं। शरीर में प्रोटीन, आयरन और ज़िंक की कमी होते ही जड़ें कमज़ोर पड़ जाती हैं।',
+      'अच्छे फैट और ओमेगा-थ्री की कमी से त्वचा की प्राकृतिक सुरक्षा परत सूख जाती है, जिससे चेहरा बेजान और थका दिखता है।',
+      'आयरन कम होने से बालों की जड़ों और त्वचा की कोशिकाओं तक पूरी ऑक्सीजन नहीं पहुंच पाती और ग्रोथ धीमी पड़ जाती है।',
+      'खराब पाचन और कब्ज़ का असर सीधे चेहरे पर पिंपल्स, दाग और फीकेपन के रूप में साफ दिखाई देने लगता है।',
+      'पानी की लगातार कमी से त्वचा की लचक कम होती है और होंठ व बाल दोनों रूखे होकर टूटने लगते हैं।',
+      'तनाव बढ़ने पर शरीर के हार्मोन असंतुलित होते हैं, जिससे अचानक हेयर फॉल और चेहरे पर ऑयल व दाने बढ़ जाते हैं।',
+    ],
+    tips: [
+      'दो हफ्ते रिफाइंड शुगर और तला भोजन कम करें, खूब पानी पिएं और ताज़े फल खाएं — निखार खुद लौट आएगा।',
+      'मज़बूत बालों के लिए रोज़ाना प्रोटीन, पालक, चुकंदर, काला चना और विटामिन सी से भरपूर आंवला या नींबू लें।',
+      'त्वचा की अंदरूनी नमी बढ़ाने के लिए भीगे अखरोट, अलसी के बीज और चिया सीड्स को डाइट में ज़रूर शामिल करें।',
+      'अपनी आंतें साफ रखने के लिए सादा दही, फाइबर और मौसमी हरी सब्ज़ियों का रोज़ सेवन करना शुरू करें।',
+      'दिन भर में कम से कम आठ से दस गिलास पानी पिएं और रात को समय पर सोकर स्किन रिपेयर होने दें।',
+      'कद्दू के बीज और बादाम से प्राकृतिक ज़िंक व विटामिन ई लें, जो बाल और नाखून दोनों को चमकदार बनाते हैं।',
+    ],
+    titleTopics: [
+      'Hair Fall Real Nutrition Cause',
+      'Quit Sugar for Glowing Skin',
+      'Iron vs Biotin for Hair Growth',
+      'Omega-3 for Dry Dull Skin',
+      'Gut Health & Clear Face',
+      'Keratin Protein Hair Foods',
+      'Dark Circles Diet Solution',
+      'Natural Skin Glow Daily Habits',
+    ],
+    hashtagPairs: [
+      ['#Nutrolix', '#HairGrowthTips'],
+      ['#Nutrolix', '#GlowingSkinDiet'],
+      ['#Nutrolix', '#NutritionForHair'],
+      ['#Nutrolix', '#NaturalGlowIndia'],
+    ],
+  },
+  {
+    name: 'फूड फैक्ट्स और मिथ',
+    angles: ['फूड फैक्ट्स और मिथ', 'लेबल पढ़ना सीखें', 'अच्छा बनाम बुरा फैट', 'विटामिन और मिनरल'],
+    hooks: [
+      'सफेद चीनी छोड़कर महंगी ब्राउन शुगर खा रहे हो? ज़रा इसका असली सच सुन लो।',
+      'मोटापे के डर से रोटी पर एक चम्मच देसी घी लगाना पूरी तरह बंद कर चुके हो?',
+      'सुपरमार्केट के पैकेट पर सामने लिखे बड़े वादों पर नहीं, पीछे की लिस्ट पर ध्यान दें।',
+      'क्या सच में सारे कार्ब्स खराब होते हैं और रात को चावल खाने से मोटापा बढ़ता है?',
+      'ज़ीरो फैट या लो फैट लिखा हर पैकेट क्या वाकई आपकी सेहत के लिए अच्छा है?',
+      'क्या सिर्फ एक सुबह नींबू पानी पीने से शरीर की सारी चर्बी अपने आप पिघल जाती है?',
+      'विटामिन डी की कमी सिर्फ हड्डियां नहीं, बल्कि आपका मूड और ऊर्जा भी गिरा देती है।',
+      'पैकेट पर नो एडेड शुगर पढ़कर खुश होने से पहले इन दूसरे नामों को ज़रूर पहचानें।',
+    ],
+    facts: [
+      'ब्राउन शुगर और सफेद चीनी में लगभग बराबर कैलोरी होती है; दोनों ही खून में शुगर को तेज़ी से बढ़ाती हैं।',
+      'शुद्ध देसी घी दुश्मन नहीं, बल्कि अच्छे फैट का स्रोत है जो पाचन और वसा में घुलने वाले विटामिन सोखने में मदद करता है।',
+      'फूड लेबल पर सामग्री वज़न के क्रम में होती है; अगर पहले तीन नामों में चीनी, मैदा या पाम ऑयल हो तो वह साफ भोजन नहीं।',
+      'लो फैट पैकेज्ड चीज़ों से असली फैट हटाकर स्वाद बढ़ाने के लिए अक्सर ज़्यादा चीनी और रिफाइंड स्टार्च मिलाकर उन्हें बाज़ार में बेचा जाता है।',
+      'असली साबुत अनाज और चावल खुद मोटापा नहीं बढ़ाते, बल्कि उनकी ज़रूरत से ज़्यादा मात्रा और थाली में कम प्रोटीन असली समस्या बनता है।',
+      'कोई एक जादुई ड्रिंक चर्बी नहीं पिघलाती; फैट लॉस हमेशा पूरे दिन की कुल कैलोरी, प्रोटीन और गतिविधि से होता है।',
+      'भारत में धूप से दूरी के कारण ज़्यादातर लोगों में विटामिन डी और बी बारह की कमी चुपचाप थकान बढ़ाती रहती है।',
+    ],
+    tips: [
+      'मीठे का नाम मत बदलिए बल्कि कुल मात्रा घटाइए; गुड़, शहद और ब्राउन शुगर भी सीमित मात्रा में ही लें।',
+      'रोज़ाना एक से दो छोटे चम्मच शुद्ध देसी घी बिना डर के खाएं, बस तले हुए पैकेज्ड तेलों से बचें।',
+      'कोई भी पैकेट खरीदते समय पीछे के पहले तीन इंग्रीडिएंट्स और कुल शुगर ग्राम पढ़ने की स्मार्ट आदत ज़रूर डालिए।',
+      'हर थाली में कार्ब्स के साथ सब्ज़ी और प्रोटीन मिलाएं ताकि ब्लड शुगर धीरे और संतुलित रूप से बढ़े।',
+      'सुबह पंद्रह मिनट ताज़ी धूप लें और ज़रूरत पड़ने पर डॉक्टर से विटामिन डी व बी बारह की जांच कराएं।',
+      'लंबे समय तक फिट रहने के लिए शॉर्टकट डाइट नहीं, बल्कि साफ और कम सामग्री वाला असली खाना चुनें।',
+    ],
+    titleTopics: [
+      'Brown Sugar vs White Sugar',
+      'Desi Ghee Fat Myth Busted',
+      'How to Read Food Labels',
+      'Low Fat Pack Marketing Trap',
+      'Rice at Night Truth Explained',
+      'Lemon Water Fat Loss Myth',
+      'Vitamin D & B12 Deficiency',
+      'Hidden Sugar Names on Labels',
+    ],
+    hashtagPairs: [
+      ['#Nutrolix', '#FoodMythsBusted'],
+      ['#Nutrolix', '#NutritionFactsHindi'],
+      ['#Nutrolix', '#ReadFoodLabels'],
+      ['#Nutrolix', '#SmartEating'],
+    ],
+  },
+  {
+    name: 'शरीर और लाइफस्टाइल',
+    angles: ['शरीर और लाइफस्टाइल', 'नींद और हार्मोन', 'हाइड्रेशन और एनर्जी', 'मॉर्निंग रूटीन'],
+    hooks: [
+      'सुबह आंख खुलते ही फोन की स्क्रीन देखते हो? पूरे दिन की ऊर्जा वहीं खत्म होती है।',
+      'सही डाइट के बावजूद पेट की चर्बी नहीं जा रही? एक बार अपनी नींद चेक कीजिए।',
+      'दोपहर तीन बजते ही अचानक आंखें भारी होने लगती हैं और दिमाग सुस्त पड़ जाता है?',
+      'खाना खाने के एक घंटे बाद मीठा खाने की इच्छा असल में भूख नहीं हो सकती।',
+      'लगातार तनाव सिर्फ दिमाग को नहीं, बल्कि आपके मेटाबॉलिज़्म को भी धीमा कर देता है।',
+      'दिन भर में चार कप कॉफी पीने के बाद भी शरीर थका हुआ क्यों महसूस होता है?',
+      'सोने से पहले देर तक फोन देखने से आपकी गहरी नींद कैसे खराब होती है?',
+      'घंटों एक ही कुर्सी पर बैठे रहने से आपकी कमर और दिल पर कितना असर पड़ता है?',
+    ],
+    facts: [
+      'उठते ही नोटिफिकेशन देखने से दिमाग में तनाव के हार्मोन बढ़ते हैं, जिससे चिड़चिड़ापन और ध्यान की कमी पूरे दिन रहती है।',
+      'रोज़ छह घंटे से कम सोने पर कॉर्टिसोल बढ़ता है, जिससे भूख तेज़ होती है और शरीर पेट के पास चर्बी जमा करता है।',
+      'पानी की थोड़ी सी कमी भी ऊर्जा, मूड और याददाश्त गिरा देती है, जिसे हम अक्सर थकान या भूख समझ बैठते हैं।',
+      'ज़्यादा कॉफी लेने से शरीर की असली थकान छिपती है और शाम की नींद टूटकर अगले दिन की ऊर्जा और गिराती है।',
+      'रात में मोबाइल की नीली रोशनी नींद लाने वाले मेलाटोनिन हार्मोन को रोकती है, जिससे सुबह उठना मुश्किल हो जाता है।',
+      'लंबे समय तक बिना हिले बैठे रहने से ब्लड फ्लो धीमा होता है और शुगर संतुलन व कमर के जोड़ों पर असर पड़ता है।',
+      'गहरी सांस लेने और छोटी धूप वॉक से शरीर की अंदरूनी घड़ी रीसेट होती है और प्राकृतिक ऊर्जा तेजी से लौटती है।',
+    ],
+    tips: [
+      'उठने के पहले बीस मिनट फोन दूर रखें, गुनगुना पानी पिएं और थोड़ी देर सुबह की ताज़ी धूप ज़रूर लें।',
+      'हर रात सात से आठ घंटे की गहरी नींद का पक्का समय बनाएं और सोने से पहले कमरे की रोशनी हल्की रखें।',
+      'कॉफी का दूसरा कप पीने से पहले एक बड़ा गिलास पानी पिएं और दो मिनट खड़े होकर शरीर स्ट्रेच करें।',
+      'अचानक स्नैक्स की क्रेविंग हो तो पहले एक गिलास पानी पिएं और दस मिनट शांत रहकर फर्क महसूस करें।',
+      'हर पैंतालीस मिनट काम करने के बाद दो मिनट उठकर चलें और कंधे व गर्दन की हल्की स्ट्रेचिंग करें।',
+      'रात को सोने से कम से कम पैंतालीस मिनट पहले स्क्रीन बंद करें ताकि सुबह ताज़गी के साथ आंख खुले।',
+    ],
+    titleTopics: [
+      'Morning Phone Habit Damage',
+      'Less Sleep Causes Belly Fat',
+      'Dehydration vs Afternoon Fatigue',
+      'Coffee Addiction Energy Crash',
+      'Blue Light & Deep Sleep Fix',
+      'Desk Job Mobility 2-Min Rule',
+      'Stress Cortisol & Metabolism',
+      'Thirst Mistaken as Hunger',
+    ],
+    hashtagPairs: [
+      ['#Nutrolix', '#HealthyLifestyleIndia'],
+      ['#Nutrolix', '#SleepAndHealth'],
+      ['#Nutrolix', '#DailyEnergyTips'],
+      ['#Nutrolix', '#WellnessHabits'],
+    ],
+  },
+];
+
+// Flat blueprint fallback for compatibility with generic helpers
+const NUTROLIX_BLUEPRINT: BrandBlueprint = {
+  angles: NUTROLIX_CATEGORIES.flatMap((c) => c.angles),
+  hooks: NUTROLIX_CATEGORIES.flatMap((c) => c.hooks),
+  problems: NUTROLIX_CATEGORIES.flatMap((c) => c.facts),
+  solutions: NUTROLIX_CATEGORIES.flatMap((c) => c.tips),
+  proofs: [''],
+  ctas: NUTROLIX_CTAS,
+  titleTopics: NUTROLIX_CATEGORIES.flatMap((c) => c.titleTopics),
+  titlePatterns: NUTROLIX_TITLE_PATTERNS,
+  hashtagPairs: NUTROLIX_CATEGORIES.flatMap((c) => c.hashtagPairs),
+};
+
+function generateNutrolixCard(account: BrandAccount, index: number): ScriptCard {
+  const i = index - 1;
+  const catIdx = i % NUTROLIX_CATEGORIES.length;
+  const cat = NUTROLIX_CATEGORIES[catIdx];
+  const localIdx = Math.floor(i / NUTROLIX_CATEGORIES.length);
+
+  const angle = cat.angles[localIdx % cat.angles.length];
+  const hook = pick(cat.hooks, localIdx, 3, 17 + catIdx * 13);
+  const fact = pick(cat.facts, localIdx, 5, 31 + catIdx * 19);
+  const tip = pick(cat.tips, localIdx, 2, 47 + catIdx * 23);
+  const cta = NUTROLIX_CTAS[i % NUTROLIX_CTAS.length];
+
+  const vocalScript = sanitizeVocalScript(`${hook} ${fact} ${tip} ${cta}`);
+  const wordCount = countWords(vocalScript);
+
+  const titleTopic = pick(cat.titleTopics, localIdx, 3, 73 + catIdx * 11);
+  const titlePattern = pick(NUTROLIX_TITLE_PATTERNS, i, 3, 97);
+  const title = titlePattern.replace('{topic}', titleTopic);
+  const hashtags = pick(cat.hashtagPairs, localIdx, 1, 113 + catIdx * 7) as [string, string];
+
+  return {
+    id: `${account.id}-${String(index).padStart(3, '0')}`,
+    accountId: account.id,
+    index,
+    angle,
+    topic: titleTopic,
+    vocalScript,
+    title,
+    hashtags: [hashtags[0], hashtags[1]],
+    wordCount,
+    estimatedSeconds: estimateSeconds(wordCount),
+    vocalCopied: false,
+    titleCopied: false,
+    status: 'active',
+  };
+}
+
 function buildCustomBlueprint(account: BrandAccount): BrandBlueprint {
   const name = account.name.trim() || 'आपका ब्रांड';
   const site = account.website.trim() || 'yourwebsite.com';
@@ -682,6 +1092,7 @@ function getBlueprintForAccount(account: BrandAccount): BrandBlueprint {
   if (account.id === 'taskbill') return TASKBILL_BLUEPRINT;
   if (account.id === 'motionflyai') return MOTIONFLY_BLUEPRINT;
   if (account.id === 'fixfly') return FIXFLY_BLUEPRINT;
+  if (account.id === 'nutrolix') return NUTROLIX_BLUEPRINT;
   return buildCustomBlueprint(account);
 }
 
@@ -695,6 +1106,9 @@ export function sanitizeVocalScript(text: string): string {
 }
 
 export function generateSingleCard(account: BrandAccount, index: number): ScriptCard {
+  if (account.id === 'nutrolix') {
+    return generateNutrolixCard(account, index);
+  }
   const bp = getBlueprintForAccount(account);
   const i = index - 1;
 
@@ -735,7 +1149,7 @@ export function generateSingleCard(account: BrandAccount, index: number): Script
 const baseDeckCache = new Map<string, ScriptCard[]>();
 
 export function getBaseCardsForAccount(account: BrandAccount): ScriptCard[] {
-  const cacheKey = `devanagari-v3:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
+  const cacheKey = `devanagari-v4:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
   const cached = baseDeckCache.get(cacheKey);
   if (cached) return cached;
 
@@ -747,41 +1161,80 @@ export function getBaseCardsForAccount(account: BrandAccount): ScriptCard[] {
   for (let idx = 1; idx <= CARDS_PER_ACCOUNT; idx++) {
     let card = generateSingleCard(account, idx);
     let bump = 1;
-    while (usedScripts.has(card.vocalScript) && bump < 60) {
-      const altHook = bp.hooks[(idx + bump * 3) % bp.hooks.length];
-      const altProblem = bp.problems[(idx + bump * 5) % bp.problems.length];
-      const altSolution = bp.solutions[(idx + bump * 7) % bp.solutions.length];
-      const altProof = bp.proofs[(idx + bump * 2) % bp.proofs.length];
-      const altCta = bp.ctas[(idx + bump) % bp.ctas.length];
-      const vocalScript = sanitizeVocalScript(`${altHook} ${altProblem} ${altSolution} ${altProof} ${altCta}`);
-      const wordCount = countWords(vocalScript);
-      card = {
-        ...card,
-        vocalScript,
-        wordCount,
-        estimatedSeconds: estimateSeconds(wordCount),
-      };
-      bump++;
-    }
-    usedScripts.add(card.vocalScript);
+    if (account.id === 'nutrolix') {
+      const catIdx = (idx - 1) % NUTROLIX_CATEGORIES.length;
+      const cat = NUTROLIX_CATEGORIES[catIdx];
+      while (usedScripts.has(card.vocalScript) && bump < 80) {
+        const altHook = cat.hooks[(idx + bump * 3) % cat.hooks.length];
+        const altFact = cat.facts[(idx + bump * 5) % cat.facts.length];
+        const altTip = cat.tips[(idx + bump * 2) % cat.tips.length];
+        const altCta = NUTROLIX_CTAS[(idx + bump) % NUTROLIX_CTAS.length];
+        const vocalScript = sanitizeVocalScript(`${altHook} ${altFact} ${altTip} ${altCta}`);
+        const wordCount = countWords(vocalScript);
+        card = {
+          ...card,
+          vocalScript,
+          wordCount,
+          estimatedSeconds: estimateSeconds(wordCount),
+        };
+        bump++;
+      }
+      usedScripts.add(card.vocalScript);
 
-    let titleKey = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`;
-    let tBump = 1;
-    while (usedTitles.has(titleKey) && tBump < 40) {
-      const nextTags = bp.hashtagPairs[(idx + tBump) % bp.hashtagPairs.length];
-      const nextTopic = bp.titleTopics[(idx + tBump * 3) % bp.titleTopics.length];
-      const nextPattern = bp.titlePatterns[(idx + tBump * 2) % bp.titlePatterns.length];
-      const nextTitle = nextPattern.replace('{topic}', nextTopic);
-      card = {
-        ...card,
-        topic: nextTopic,
-        title: nextTitle,
-        hashtags: [nextTags[0], nextTags[1]],
-      };
-      titleKey = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`;
-      tBump++;
+      let titleKey = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`;
+      let tBump = 1;
+      while (usedTitles.has(titleKey) && tBump < 40) {
+        const nextTags = cat.hashtagPairs[(idx + tBump) % cat.hashtagPairs.length];
+        const nextTopic = cat.titleTopics[(idx + tBump * 3) % cat.titleTopics.length];
+        const nextPattern = NUTROLIX_TITLE_PATTERNS[(idx + tBump * 2) % NUTROLIX_TITLE_PATTERNS.length];
+        const nextTitle = nextPattern.replace('{topic}', nextTopic);
+        card = {
+          ...card,
+          topic: nextTopic,
+          title: nextTitle,
+          hashtags: [nextTags[0], nextTags[1]],
+        };
+        titleKey = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`;
+        tBump++;
+      }
+      usedTitles.add(titleKey);
+    } else {
+      while (usedScripts.has(card.vocalScript) && bump < 60) {
+        const altHook = bp.hooks[(idx + bump * 3) % bp.hooks.length];
+        const altProblem = bp.problems[(idx + bump * 5) % bp.problems.length];
+        const altSolution = bp.solutions[(idx + bump * 7) % bp.solutions.length];
+        const altProof = bp.proofs[(idx + bump * 2) % bp.proofs.length];
+        const altCta = bp.ctas[(idx + bump) % bp.ctas.length];
+        const vocalScript = sanitizeVocalScript(`${altHook} ${altProblem} ${altSolution} ${altProof} ${altCta}`);
+        const wordCount = countWords(vocalScript);
+        card = {
+          ...card,
+          vocalScript,
+          wordCount,
+          estimatedSeconds: estimateSeconds(wordCount),
+        };
+        bump++;
+      }
+      usedScripts.add(card.vocalScript);
+
+      let titleKey = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`;
+      let tBump = 1;
+      while (usedTitles.has(titleKey) && tBump < 40) {
+        const nextTags = bp.hashtagPairs[(idx + tBump) % bp.hashtagPairs.length];
+        const nextTopic = bp.titleTopics[(idx + tBump * 3) % bp.titleTopics.length];
+        const nextPattern = bp.titlePatterns[(idx + tBump * 2) % bp.titlePatterns.length];
+        const nextTitle = nextPattern.replace('{topic}', nextTopic);
+        card = {
+          ...card,
+          topic: nextTopic,
+          title: nextTitle,
+          hashtags: [nextTags[0], nextTags[1]],
+        };
+        titleKey = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`;
+        tBump++;
+      }
+      usedTitles.add(titleKey);
     }
-    usedTitles.add(titleKey);
 
     cards[idx - 1] = card;
   }
@@ -795,8 +1248,38 @@ export function generateFreshLocalVariation(
   account: BrandAccount,
   currentCard: ScriptCard
 ): Pick<ScriptCard, 'vocalScript' | 'title' | 'hashtags' | 'wordCount' | 'estimatedSeconds'> {
-  const bp = getBlueprintForAccount(account);
   const rand = (max: number) => Math.floor(Math.random() * max);
+
+  if (account.id === 'nutrolix') {
+    const cat = NUTROLIX_CATEGORIES[rand(NUTROLIX_CATEGORIES.length)];
+    let vocalScript = currentCard.vocalScript;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const hook = cat.hooks[rand(cat.hooks.length)];
+      const fact = cat.facts[rand(cat.facts.length)];
+      const tip = cat.tips[rand(cat.tips.length)];
+      const cta = NUTROLIX_CTAS[rand(NUTROLIX_CTAS.length)];
+      const candidate = sanitizeVocalScript(`${hook} ${fact} ${tip} ${cta}`);
+      if (candidate !== currentCard.vocalScript) {
+        vocalScript = candidate;
+        break;
+      }
+    }
+    const nextTopic = cat.titleTopics[rand(cat.titleTopics.length)];
+    const nextPattern = NUTROLIX_TITLE_PATTERNS[rand(NUTROLIX_TITLE_PATTERNS.length)];
+    const title = nextPattern.replace('{topic}', nextTopic);
+    const tags = cat.hashtagPairs[rand(cat.hashtagPairs.length)];
+    const wordCount = countWords(vocalScript);
+
+    return {
+      vocalScript,
+      title,
+      hashtags: [tags[0], tags[1]],
+      wordCount,
+      estimatedSeconds: estimateSeconds(wordCount),
+    };
+  }
+
+  const bp = getBlueprintForAccount(account);
 
   let vocalScript = currentCard.vocalScript;
   for (let attempt = 0; attempt < 8; attempt++) {

@@ -14,7 +14,7 @@ export function loadAccounts(): BrandAccount[] {
       return DEFAULT_BRAND_ACCOUNTS;
     }
     // Ensure Meta settings fields are always normalized
-    return parsed.map((acc) => ({
+    const normalized = parsed.map((acc) => ({
       ...acc,
       keyPoints: Array.isArray(acc.keyPoints) ? acc.keyPoints : [],
       defaultHashtags: Array.isArray(acc.defaultHashtags)
@@ -25,6 +25,16 @@ export function loadAccounts(): BrandAccount[] {
         ...(acc.metaSettings || {}),
       },
     }));
+
+    // Auto-include any newly introduced built-in default accounts (e.g., Nutrolix)
+    // while keeping all existing user edits, custom brands, and Meta/Cloudinary settings intact
+    const existingIds = new Set(normalized.map((a) => a.id));
+    for (const defAcc of DEFAULT_BRAND_ACCOUNTS) {
+      if (!existingIds.has(defAcc.id)) {
+        normalized.push(defAcc);
+      }
+    }
+    return normalized;
   } catch {
     return DEFAULT_BRAND_ACCOUNTS;
   }

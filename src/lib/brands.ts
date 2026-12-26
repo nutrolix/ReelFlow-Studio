@@ -88,6 +88,29 @@ export const DEFAULT_BRAND_ACCOUNTS: BrandAccount[] = [
     createdAt: 1735000002000,
     metaSettings: { ...DEFAULT_META_SETTINGS },
   },
+  {
+    id: 'nutrolix',
+    name: 'Nutrolix',
+    website: 'nutrolix.in',
+    description:
+      'Nutrolix (@nutrolix.wellness) makes real, clean nutrition and a healthy lifestyle easy for everyday Indians — High Protein, Whole Grains, Superfoods, Zero Maida, Zero Palm Oil, Zero Added Sugar.',
+    targetAudience:
+      'Everyday Indians, fitness beginners, gym-goers, families, working professionals, and wellness creators seeking clean nutrition, fat loss, gut health, and glowing hair & skin',
+    keyPoints: [
+      'Diet & Khan-Paan (Indian meals, meal timing, portion control, gut health, digestion)',
+      'Junk Food vs. Healthy Food (zero hidden sugar, zero maida, zero palm oil, smart swaps)',
+      'Protein & Bodybuilding (plant vs. whey, daily protein intake, recovery, Indian sources)',
+      'Gym & Daily Activity (pre/post-workout fuel, walking, stamina, fat loss vs. weight loss)',
+      'Hair Growth & Skin Health (keratin, iron, biotin, omega-3, hydration, glow nutrition)',
+      'Nutrition Facts & Food Myths (calories, carbs, good fats, vitamins, food labels)',
+      'Body, Sharir & Lifestyle (sleep, stress, hydration, energy, metabolism, morning/night habits)',
+    ],
+    defaultHashtags: ['#Nutrolix', '#CleanNutritionIndia'],
+    accentColor: '#15803D',
+    isDefault: true,
+    createdAt: 1735000003000,
+    metaSettings: { ...DEFAULT_META_SETTINGS },
+  },
 ];
 
 export const ACCOUNT_ACCENT_OPTIONS = [
