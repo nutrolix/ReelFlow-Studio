@@ -103,7 +103,7 @@ import type {
   ToastMessage,
 } from './types';
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 100;
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -1757,7 +1757,7 @@ export default function App() {
           )}
         </div>
 
-        {/* Colourful Script Card Grid (20 cards max rendered in DOM for zero lag) */}
+        {/* Colourful Script Card Grid (100 cards max per page) */}
         {visibleCards.length === 0 ? (
           <div className="bg-white/90 border border-slate-200 rounded-3xl p-12 text-center shadow-sm">
             <h2 className="text-lg font-bold text-slate-900 font-display">
