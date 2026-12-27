@@ -3,6 +3,13 @@ import type { RichBrandPack } from './scripts/packTypes';
 import { FIXFLY_RICH_PACK } from './scripts/fixflyPack';
 import { TASKBILL_RICH_PACK } from './scripts/taskbillPack';
 import { MOTIONFLY_RICH_PACK } from './scripts/motionflyPack';
+import type { LockedScriptTuple } from './scripts/deckTypes';
+import {
+  NUTROLIX_LOCKED_500,
+  FIXFLY_LOCKED_500,
+  TASKBILL_LOCKED_460,
+  MOTIONFLY_LOCKED_460,
+} from './scripts/lockedDecks';
 
 export const CARDS_PER_ACCOUNT = 500;
 
@@ -1214,7 +1221,92 @@ export function sanitizeVocalScript(text: string): string {
     .trim();
 }
 
+function getLockedEntryForAccount(
+  account: BrandAccount,
+  index: number
+): { tuple: LockedScriptTuple; primaryTag: string; ctaPool: string[] } | null {
+  if (account.id === 'nutrolix') {
+    const tuple = NUTROLIX_LOCKED_500[(index - 1) % NUTROLIX_LOCKED_500.length];
+    return { tuple, primaryTag: '#Nutrolix', ctaPool: NUTROLIX_CTAS };
+  }
+  if (account.id === 'fixfly') {
+    const tuple = FIXFLY_LOCKED_500[(index - 1) % FIXFLY_LOCKED_500.length];
+    const useBrand = index % 10 === 3 || index % 10 === 6 || index % 10 === 9;
+    return {
+      tuple,
+      primaryTag: '#Fixfly',
+      ctaPool: useBrand ? FIXFLY_RICH_PACK.brandCtas : FIXFLY_RICH_PACK.valueCtas,
+    };
+  }
+  if (account.id === 'taskbill' && index > 40) {
+    const tuple = TASKBILL_LOCKED_460[(index - 41) % TASKBILL_LOCKED_460.length];
+    const useBrand = index % 10 === 3 || index % 10 === 6 || index % 10 === 9;
+    return {
+      tuple,
+      primaryTag: '#TaskBill',
+      ctaPool: useBrand ? TASKBILL_RICH_PACK.brandCtas : TASKBILL_RICH_PACK.valueCtas,
+    };
+  }
+  if (account.id === 'motionflyai' && index > 40) {
+    const tuple = MOTIONFLY_LOCKED_460[(index - 41) % MOTIONFLY_LOCKED_460.length];
+    const useBrand = index % 10 === 3 || index % 10 === 6 || index % 10 === 9;
+    return {
+      tuple,
+      primaryTag: '#MotionFlyAi',
+      ctaPool: useBrand ? MOTIONFLY_RICH_PACK.brandCtas : MOTIONFLY_RICH_PACK.valueCtas,
+    };
+  }
+  return null;
+}
+
+function buildLockedCard(
+  account: BrandAccount,
+  tuple: LockedScriptTuple,
+  index: number,
+  primaryTag: string,
+  ctaPool: string[]
+): ScriptCard {
+  const [angle, topic, hashtag2, title, vocalBody] = tuple;
+  let cta = ctaPool[(index - 1) % ctaPool.length];
+
+  // For Nutrolix, pick a CTA length that keeps full script strictly 65–80 words
+  if (account.id === 'nutrolix') {
+    const bodyWc = countWords(vocalBody);
+    const desired = bodyWc + countWords(cta);
+    if (desired < 65 || desired > 80) {
+      const match = ctaPool.find((c) => {
+        const total = bodyWc + countWords(c);
+        return total >= 65 && total <= 80;
+      });
+      if (match) cta = match;
+    }
+  }
+
+  const vocalScript = sanitizeVocalScript(`${vocalBody} ${cta}`);
+  const wordCount = countWords(vocalScript);
+
+  return {
+    id: `${account.id}-${String(index).padStart(3, '0')}`,
+    accountId: account.id,
+    index,
+    angle,
+    topic,
+    vocalScript,
+    title,
+    hashtags: [primaryTag, hashtag2],
+    wordCount,
+    estimatedSeconds: estimateSeconds(wordCount),
+    vocalCopied: false,
+    titleCopied: false,
+    status: 'active',
+  };
+}
+
 export function generateSingleCard(account: BrandAccount, index: number): ScriptCard {
+  const locked = getLockedEntryForAccount(account, index);
+  if (locked) {
+    return buildLockedCard(account, locked.tuple, index, locked.primaryTag, locked.ctaPool);
+  }
   if (account.id === 'nutrolix') {
     return generateNutrolixCard(account, index);
   }
@@ -1262,7 +1354,7 @@ export function generateSingleCard(account: BrandAccount, index: number): Script
 const baseDeckCache = new Map<string, ScriptCard[]>();
 
 export function getBaseCardsForAccount(account: BrandAccount): ScriptCard[] {
-  const cacheKey = `devanagari-v5:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
+  const cacheKey = `devanagari-v6:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
   const cached = baseDeckCache.get(cacheKey);
   if (cached) return cached;
 
@@ -1274,6 +1366,11 @@ export function getBaseCardsForAccount(account: BrandAccount): ScriptCard[] {
   const usedHookInsight = new Set<string>();
 
   for (let idx = 1; idx <= CARDS_PER_ACCOUNT; idx++) {
+    const locked = getLockedEntryForAccount(account, idx);
+    if (locked) {
+      cards[idx - 1] = buildLockedCard(account, locked.tuple, idx, locked.primaryTag, locked.ctaPool);
+      continue;
+    }
     if (richPack && !isPreservedFirst40(account, idx)) {
       cards[idx - 1] = generateRichPackCard(
         account,
@@ -1377,63 +1474,56 @@ export function generateFreshLocalVariation(
 ): Pick<ScriptCard, 'vocalScript' | 'title' | 'hashtags' | 'wordCount' | 'estimatedSeconds'> {
   const rand = (max: number) => Math.floor(Math.random() * max);
 
-  if (account.id === 'nutrolix') {
-    const cat = NUTROLIX_CATEGORIES[rand(NUTROLIX_CATEGORIES.length)];
-    let vocalScript = currentCard.vocalScript;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const hook = cat.hooks[rand(cat.hooks.length)];
-      const fact = cat.facts[rand(cat.facts.length)];
-      const tip = cat.tips[rand(cat.tips.length)];
-      const cta = NUTROLIX_CTAS[rand(NUTROLIX_CTAS.length)];
-      const candidate = sanitizeVocalScript(`${hook} ${fact} ${tip} ${cta}`);
-      if (candidate !== currentCard.vocalScript) {
-        vocalScript = candidate;
+  const lockedConfig = (() => {
+    if (account.id === 'nutrolix') {
+      return { deck: NUTROLIX_LOCKED_500, primaryTag: '#Nutrolix', ctaPool: NUTROLIX_CTAS };
+    }
+    if (account.id === 'fixfly') {
+      return {
+        deck: FIXFLY_LOCKED_500,
+        primaryTag: '#Fixfly',
+        ctaPool: Math.random() < 0.7 ? FIXFLY_RICH_PACK.valueCtas : FIXFLY_RICH_PACK.brandCtas,
+      };
+    }
+    if (account.id === 'taskbill' && !isPreservedFirst40(account, currentCard.index)) {
+      return {
+        deck: TASKBILL_LOCKED_460,
+        primaryTag: '#TaskBill',
+        ctaPool: Math.random() < 0.7 ? TASKBILL_RICH_PACK.valueCtas : TASKBILL_RICH_PACK.brandCtas,
+      };
+    }
+    if (account.id === 'motionflyai' && !isPreservedFirst40(account, currentCard.index)) {
+      return {
+        deck: MOTIONFLY_LOCKED_460,
+        primaryTag: '#MotionFlyAi',
+        ctaPool: Math.random() < 0.7 ? MOTIONFLY_RICH_PACK.valueCtas : MOTIONFLY_RICH_PACK.brandCtas,
+      };
+    }
+    return null;
+  })();
+
+  if (lockedConfig && lockedConfig.deck.length > 0) {
+    let pickIdx = rand(lockedConfig.deck.length);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const candidate = lockedConfig.deck[pickIdx];
+      if (candidate[3] !== currentCard.title && !currentCard.vocalScript.startsWith(candidate[4].slice(0, 24))) {
         break;
       }
+      pickIdx = rand(lockedConfig.deck.length);
     }
-    const nextTopic = cat.titleTopics[rand(cat.titleTopics.length)];
-    const nextPattern = NUTROLIX_TITLE_PATTERNS[rand(NUTROLIX_TITLE_PATTERNS.length)];
-    const title = nextPattern.replace('{topic}', nextTopic);
-    const tags = cat.hashtagPairs[rand(cat.hashtagPairs.length)];
-    const wordCount = countWords(vocalScript);
-
+    const card = buildLockedCard(
+      account,
+      lockedConfig.deck[pickIdx],
+      currentCard.index,
+      lockedConfig.primaryTag,
+      lockedConfig.ctaPool
+    );
     return {
-      vocalScript,
-      title,
-      hashtags: [tags[0], tags[1]],
-      wordCount,
-      estimatedSeconds: estimateSeconds(wordCount),
-    };
-  }
-
-  const richPack = getRichPackForAccount(account);
-  if (richPack && !isPreservedFirst40(account, currentCard.index)) {
-    const cat = richPack.categories[rand(richPack.categories.length)];
-    const ctaPool = Math.random() < 0.7 ? richPack.valueCtas : richPack.brandCtas;
-    let vocalScript = currentCard.vocalScript;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const hook = cat.hooks[rand(cat.hooks.length)];
-      const insight = cat.insights[rand(cat.insights.length)];
-      const tip = cat.tips[rand(cat.tips.length)];
-      const cta = ctaPool[rand(ctaPool.length)];
-      const candidate = sanitizeVocalScript(`${hook} ${insight} ${tip} ${cta}`);
-      if (candidate !== currentCard.vocalScript) {
-        vocalScript = candidate;
-        break;
-      }
-    }
-    const nextTopic = cat.titleTopics[rand(cat.titleTopics.length)];
-    const nextPattern = richPack.titlePatterns[rand(richPack.titlePatterns.length)];
-    const title = nextPattern.replace('{topic}', nextTopic);
-    const tags = cat.hashtagPairs[rand(cat.hashtagPairs.length)];
-    const wordCount = countWords(vocalScript);
-
-    return {
-      vocalScript,
-      title,
-      hashtags: [tags[0], tags[1]],
-      wordCount,
-      estimatedSeconds: estimateSeconds(wordCount),
+      vocalScript: card.vocalScript,
+      title: card.title,
+      hashtags: card.hashtags,
+      wordCount: card.wordCount,
+      estimatedSeconds: card.estimatedSeconds,
     };
   }
 
