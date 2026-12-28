@@ -19,6 +19,14 @@ import { MOTIONFLY_DECK_2 } from './decks/motionfly_2';
 import { MOTIONFLY_DECK_3 } from './decks/motionfly_3';
 import { MOTIONFLY_DECK_4 } from './decks/motionfly_4';
 import { MOTIONFLY_DECK_5 } from './decks/motionfly_5';
+import { TB_EXT_1 } from './decks/tb_ext_1';
+import { TB_EXT_2 } from './decks/tb_ext_2';
+import { TB_EXT_3 } from './decks/tb_ext_3';
+import { TB_EXT_4 } from './decks/tb_ext_4';
+import { TB_EXT_5 } from './decks/tb_ext_5';
+import { TB_EXT_6 } from './decks/tb_ext_6';
+import { TB_EXT_7A } from './decks/tb_ext_7a';
+import { TB_EXT_7B } from './decks/tb_ext_7b';
 
 function countRawWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
@@ -144,3 +152,36 @@ export const MOTIONFLY_LOCKED_460: readonly LockedScriptTuple[] = interleaveByAn
     ...MOTIONFLY_DECK_5,
   ])
 ).slice(0, 460);
+
+function buildTaskBillExt170To800(): LockedScriptTuple[] {
+  const features = interleaveByAngle(
+    dedupeTuples([
+      ...TB_EXT_1,
+      ...TB_EXT_2,
+      ...TB_EXT_3,
+      ...TB_EXT_4,
+      ...TB_EXT_5,
+      ...TB_EXT_6,
+    ])
+  ).slice(0, 505);
+
+  const gyan = dedupeTuples([
+    ...TB_EXT_7A,
+    ...TB_EXT_7B,
+  ]).slice(0, 126);
+
+  const result: LockedScriptTuple[] = [];
+  let fi = 0;
+  let gi = 0;
+  for (let pos = 0; pos < 631; pos++) {
+    const isGyanSlot = (pos % 10 === 4 || pos % 10 === 9) && gi < gyan.length;
+    if (isGyanSlot) {
+      result.push(gyan[gi++]);
+    } else if (fi < features.length) {
+      result.push(features[fi++]);
+    }
+  }
+  return result;
+}
+
+export const TASKBILL_EXT_170_800: readonly LockedScriptTuple[] = buildTaskBillExt170To800();

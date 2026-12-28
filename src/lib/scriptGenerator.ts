@@ -9,9 +9,14 @@ import {
   FIXFLY_LOCKED_500,
   TASKBILL_LOCKED_460,
   MOTIONFLY_LOCKED_460,
+  TASKBILL_EXT_170_800,
 } from './scripts/lockedDecks';
 
 export const CARDS_PER_ACCOUNT = 500;
+
+export function getCardCountForAccount(account: BrandAccount): number {
+  return account.id === 'taskbill' ? 800 : CARDS_PER_ACCOUNT;
+}
 
 interface BrandBlueprint {
   angles: string[];
@@ -1238,6 +1243,14 @@ function getLockedEntryForAccount(
       ctaPool: useBrand ? FIXFLY_RICH_PACK.brandCtas : FIXFLY_RICH_PACK.valueCtas,
     };
   }
+  if (account.id === 'taskbill' && index >= 170 && index <= 800) {
+    const tuple = TASKBILL_EXT_170_800[index - 170];
+    return {
+      tuple,
+      primaryTag: '#TaskBill',
+      ctaPool: [],
+    };
+  }
   if (account.id === 'taskbill' && index > 40) {
     const tuple = TASKBILL_LOCKED_460[(index - 41) % TASKBILL_LOCKED_460.length];
     const useBrand = index % 10 === 3 || index % 10 === 6 || index % 10 === 9;
@@ -1267,22 +1280,28 @@ function buildLockedCard(
   ctaPool: string[]
 ): ScriptCard {
   const [angle, topic, hashtag2, title, vocalBody] = tuple;
-  let cta = ctaPool[(index - 1) % ctaPool.length];
+  let vocalScript: string;
 
-  // For Nutrolix, pick a CTA length that keeps full script strictly 65–80 words
-  if (account.id === 'nutrolix') {
-    const bodyWc = countWords(vocalBody);
-    const desired = bodyWc + countWords(cta);
-    if (desired < 65 || desired > 80) {
-      const match = ctaPool.find((c) => {
-        const total = bodyWc + countWords(c);
-        return total >= 65 && total <= 80;
-      });
-      if (match) cta = match;
+  if (ctaPool.length === 0) {
+    vocalScript = sanitizeVocalScript(vocalBody);
+  } else {
+    let cta = ctaPool[(index - 1) % ctaPool.length];
+
+    // For Nutrolix, pick a CTA length that keeps full script strictly 65–80 words
+    if (account.id === 'nutrolix') {
+      const bodyWc = countWords(vocalBody);
+      const desired = bodyWc + countWords(cta);
+      if (desired < 65 || desired > 80) {
+        const match = ctaPool.find((c) => {
+          const total = bodyWc + countWords(c);
+          return total >= 65 && total <= 80;
+        });
+        if (match) cta = match;
+      }
     }
-  }
 
-  const vocalScript = sanitizeVocalScript(`${vocalBody} ${cta}`);
+    vocalScript = sanitizeVocalScript(`${vocalBody} ${cta}`);
+  }
   const wordCount = countWords(vocalScript);
 
   return {
@@ -1354,18 +1373,19 @@ export function generateSingleCard(account: BrandAccount, index: number): Script
 const baseDeckCache = new Map<string, ScriptCard[]>();
 
 export function getBaseCardsForAccount(account: BrandAccount): ScriptCard[] {
-  const cacheKey = `devanagari-v6:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
+  const cacheKey = `devanagari-v7:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
   const cached = baseDeckCache.get(cacheKey);
   if (cached) return cached;
 
   const bp = getBlueprintForAccount(account);
   const richPack = getRichPackForAccount(account);
-  const cards: ScriptCard[] = new Array(CARDS_PER_ACCOUNT);
+  const totalCards = getCardCountForAccount(account);
+  const cards: ScriptCard[] = new Array(totalCards);
   const usedScripts = new Set<string>();
   const usedTitles = new Set<string>();
   const usedHookInsight = new Set<string>();
 
-  for (let idx = 1; idx <= CARDS_PER_ACCOUNT; idx++) {
+  for (let idx = 1; idx <= totalCards; idx++) {
     const locked = getLockedEntryForAccount(account, idx);
     if (locked) {
       cards[idx - 1] = buildLockedCard(account, locked.tuple, idx, locked.primaryTag, locked.ctaPool);
@@ -1483,6 +1503,13 @@ export function generateFreshLocalVariation(
         deck: FIXFLY_LOCKED_500,
         primaryTag: '#Fixfly',
         ctaPool: Math.random() < 0.7 ? FIXFLY_RICH_PACK.valueCtas : FIXFLY_RICH_PACK.brandCtas,
+      };
+    }
+    if (account.id === 'taskbill' && currentCard.index >= 170) {
+      return {
+        deck: TASKBILL_EXT_170_800,
+        primaryTag: '#TaskBill',
+        ctaPool: [],
       };
     }
     if (account.id === 'taskbill' && !isPreservedFirst40(account, currentCard.index)) {
