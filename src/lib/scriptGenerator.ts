@@ -10,6 +10,7 @@ import {
   TASKBILL_LOCKED_460,
   MOTIONFLY_LOCKED_460,
   TASKBILL_EXT_170_800,
+  MOTIONFLY_EXT_126_500,
 } from './scripts/lockedDecks';
 
 export const CARDS_PER_ACCOUNT = 500;
@@ -1260,6 +1261,14 @@ function getLockedEntryForAccount(
       ctaPool: useBrand ? TASKBILL_RICH_PACK.brandCtas : TASKBILL_RICH_PACK.valueCtas,
     };
   }
+  if (account.id === 'motionflyai' && index >= 126 && index <= 500) {
+    const tuple = MOTIONFLY_EXT_126_500[index - 126];
+    return {
+      tuple,
+      primaryTag: '#MotionFlyAi',
+      ctaPool: [],
+    };
+  }
   if (account.id === 'motionflyai' && index > 40) {
     const tuple = MOTIONFLY_LOCKED_460[(index - 41) % MOTIONFLY_LOCKED_460.length];
     const useBrand = index % 10 === 3 || index % 10 === 6 || index % 10 === 9;
@@ -1373,7 +1382,7 @@ export function generateSingleCard(account: BrandAccount, index: number): Script
 const baseDeckCache = new Map<string, ScriptCard[]>();
 
 export function getBaseCardsForAccount(account: BrandAccount): ScriptCard[] {
-  const cacheKey = `devanagari-v7:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
+  const cacheKey = `devanagari-v8:${account.id}:${account.name}:${account.website}:${account.description.length}:${(account.keyPoints || []).length}`;
   const cached = baseDeckCache.get(cacheKey);
   if (cached) return cached;
 
@@ -1517,6 +1526,13 @@ export function generateFreshLocalVariation(
         deck: TASKBILL_LOCKED_460,
         primaryTag: '#TaskBill',
         ctaPool: Math.random() < 0.7 ? TASKBILL_RICH_PACK.valueCtas : TASKBILL_RICH_PACK.brandCtas,
+      };
+    }
+    if (account.id === 'motionflyai' && currentCard.index >= 126) {
+      return {
+        deck: MOTIONFLY_EXT_126_500,
+        primaryTag: '#MotionFlyAi',
+        ctaPool: [],
       };
     }
     if (account.id === 'motionflyai' && !isPreservedFirst40(account, currentCard.index)) {

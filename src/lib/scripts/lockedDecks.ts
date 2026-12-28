@@ -27,6 +27,10 @@ import { TB_EXT_5 } from './decks/tb_ext_5';
 import { TB_EXT_6 } from './decks/tb_ext_6';
 import { TB_EXT_7A } from './decks/tb_ext_7a';
 import { TB_EXT_7B } from './decks/tb_ext_7b';
+import { MF_EXT_1 } from './decks/mf_ext_1';
+import { MF_EXT_2 } from './decks/mf_ext_2';
+import { MF_EXT_3 } from './decks/mf_ext_3';
+import { MF_EXT_4 } from './decks/mf_ext_4';
 
 function countRawWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
@@ -185,3 +189,12 @@ function buildTaskBillExt170To800(): LockedScriptTuple[] {
 }
 
 export const TASKBILL_EXT_170_800: readonly LockedScriptTuple[] = buildTaskBillExt170To800();
+
+export const MOTIONFLY_EXT_126_500: readonly LockedScriptTuple[] = interleaveByAngle(
+  dedupeTuples([
+    ...MF_EXT_1,
+    ...MF_EXT_2,
+    ...MF_EXT_3,
+    ...MF_EXT_4,
+  ])
+).slice(0, 375);
