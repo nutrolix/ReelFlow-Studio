@@ -15,7 +15,6 @@ import {
   ExternalLink,
   FolderOpen,
   HardDrive,
-  Pause,
   Plus,
   Search,
   Settings2,
@@ -96,10 +95,8 @@ import {
   type StorageUsageInfo,
 } from './lib/videoDb';
 import {
-  fetchVoiceoverStatus,
-  generateCardVoiceover,
-  isTaskBillVoiceoverEligible,
-  type VoiceoverItemInfo,
+  getReadyTaskBillVoiceoverCount,
+  TASKBILL_VOICEOVER_TOTAL_TARGET,
 } from './lib/voiceoverApi';
 import type {
   BrandAccount,
@@ -180,15 +177,6 @@ export default function App() {
   const [folderHandle, setFolderHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // Arlo TTS voiceover cache state (strictly for TaskBill cards #201–#800)
-  const [voiceoverMap, setVoiceoverMap] = useState<Record<string, VoiceoverItemInfo>>({});
-  const [generatingVoIds, setGeneratingVoIds] = useState<Set<string>>(() => new Set());
-  const [batchVoRunning, setBatchVoRunning] = useState(false);
-  const [batchVoLabel, setBatchVoLabel] = useState('');
-  const [batchVoDone, setBatchVoDone] = useState(0);
-  const [batchVoTotal, setBatchVoTotal] = useState(0);
-  const batchVoCancelRef = useRef(false);
-
   const backupInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -230,143 +218,6 @@ export default function App() {
       if (handle) setFolderHandle(handle);
     });
   }, [refreshStorageStats]);
-
-  // Load cached Arlo voiceovers whenever user switches to TaskBill
-  useEffect(() => {
-    if (activeAccountId !== 'taskbill') return;
-    let cancelled = false;
-    void fetchVoiceoverStatus()
-      .then((res) => {
-        if (!cancelled) setVoiceoverMap(res.items || {});
-      })
-      .catch(() => {
-        // Ignore silently on offline/static deployments
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeAccountId]);
-
-  const handleGenerateCardVoiceover = useCallback(
-    async (card: ScriptCard, force = false) => {
-      if (!isTaskBillVoiceoverEligible(card.accountId, card.index)) return;
-      setGeneratingVoIds((prev) => {
-        const next = new Set(prev);
-        next.add(card.id);
-        return next;
-      });
-      try {
-        const info = await generateCardVoiceover(card.id, card.vocalScript, force);
-        setVoiceoverMap((prev) => ({ ...prev, [card.id]: info }));
-        addToast(
-          `Arlo voiceover ready for #${String(card.index).padStart(3, '0')}.`,
-          'success'
-        );
-      } catch (err) {
-        addToast(
-          err instanceof Error ? err.message : 'Failed to generate Arlo voiceover.',
-          'error'
-        );
-      } finally {
-        setGeneratingVoIds((prev) => {
-          const next = new Set(prev);
-          next.delete(card.id);
-          return next;
-        });
-      }
-    },
-    [addToast]
-  );
-
-  const handleStopBatchVoiceover = useCallback(() => {
-    batchVoCancelRef.current = true;
-  }, []);
-
-  const handleStartBatchVoiceover = useCallback(
-    async (targets: ScriptCard[], label: string) => {
-      const pending = targets.filter(
-        (c) => isTaskBillVoiceoverEligible(c.accountId, c.index) && !voiceoverMap[c.id]
-      );
-      if (pending.length === 0) {
-        addToast('All target TaskBill cards already have Arlo voiceovers ready.', 'info');
-        return;
-      }
-
-      batchVoCancelRef.current = false;
-      setBatchVoRunning(true);
-      setBatchVoLabel(label);
-      setBatchVoDone(0);
-      setBatchVoTotal(pending.length);
-
-      let cursor = 0;
-      let completed = 0;
-      let failed = 0;
-      let rateLimited = false;
-
-      const worker = async () => {
-        while (!batchVoCancelRef.current && !rateLimited) {
-          const idx = cursor++;
-          if (idx >= pending.length) break;
-          const card = pending[idx];
-
-          setGeneratingVoIds((prev) => {
-            const next = new Set(prev);
-            next.add(card.id);
-            return next;
-          });
-
-          try {
-            let info: VoiceoverItemInfo;
-            try {
-              info = await generateCardVoiceover(card.id, card.vocalScript, false);
-            } catch (firstErr) {
-              const status = (firstErr as { status?: number })?.status;
-              if (status === 429) {
-                await new Promise((r) => setTimeout(r, 4000));
-                info = await generateCardVoiceover(card.id, card.vocalScript, false);
-              } else {
-                throw firstErr;
-              }
-            }
-            setVoiceoverMap((prev) => ({ ...prev, [card.id]: info }));
-            completed++;
-            setBatchVoDone(completed);
-          } catch (err) {
-            const status = (err as { status?: number })?.status;
-            if (status === 429) {
-              rateLimited = true;
-              addToast('API rate limit reached. Paused safely—click again to resume.', 'error');
-            } else {
-              failed++;
-            }
-          } finally {
-            setGeneratingVoIds((prev) => {
-              const next = new Set(prev);
-              next.delete(card.id);
-              return next;
-            });
-          }
-        }
-      };
-
-      // Gentle concurrency of 2 avoids overwhelming TTS quotas
-      await Promise.all([worker(), worker()]);
-
-      setBatchVoRunning(false);
-      setBatchVoLabel('');
-      if (batchVoCancelRef.current) {
-        addToast(`Paused after generating ${completed} Arlo voiceovers.`, 'info');
-      } else if (!rateLimited) {
-        addToast(
-          failed > 0
-            ? `Generated ${completed} voiceovers (${failed} failed—retry remaining anytime).`
-            : `Generated ${completed} Arlo voiceovers successfully!`,
-          failed > 0 ? 'info' : 'success'
-        );
-      }
-    },
-    [voiceoverMap, addToast]
-  );
 
   useEffect(() => {
     saveAccounts(accounts);
@@ -1875,87 +1726,22 @@ export default function App() {
           </div>
         </section>
 
-        {/* TaskBill Arlo Voiceover Batch Bar — ONLY visible on TaskBill account */}
+        {/* TaskBill Arlo Voiceover Status Bar — ONLY visible on TaskBill account */}
         {activeAccount?.id === 'taskbill' && (
-          <section className="w-full max-w-full min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-blue-50/95 border border-blue-200 px-3.5 py-2.5 rounded-2xl shadow-2xs">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <div className="w-8 h-8 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
-                <Volume2 className="w-4 h-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-extrabold text-blue-950 truncate">
-                  Arlo Deep Hindi Voiceovers (#201–#800) ·{' '}
-                  <span className="tabular-nums text-blue-700">
-                    {Object.keys(voiceoverMap).length} / 600 Ready
-                  </span>
-                </div>
-                {batchVoRunning ? (
-                  <div className="flex items-center gap-2 mt-1">
-                    <div className="flex-1 max-w-xs h-1.5 rounded-full bg-blue-200 overflow-hidden">
-                      <div
-                        className="h-full bg-blue-700 rounded-full transition-all duration-300"
-                        style={{
-                          width: `${batchVoTotal > 0 ? Math.round((batchVoDone / batchVoTotal) * 100) : 0}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="text-[11px] font-semibold text-blue-800 tabular-nums whitespace-nowrap">
-                      {batchVoLabel}: {batchVoDone}/{batchVoTotal}
-                    </span>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-blue-800/80 truncate">
-                    Cards #001–#200 untouched · Generate MP3 inline &amp; download directly per card
-                  </p>
-                )}
-              </div>
+          <section className="w-full max-w-full min-w-0 flex items-center gap-2.5 bg-blue-50/95 border border-blue-200 px-3.5 py-2.5 rounded-2xl shadow-2xs">
+            <div className="w-8 h-8 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
+              <Volume2 className="w-4 h-4" />
             </div>
-
-            <div className="flex items-center flex-wrap gap-1.5 shrink-0">
-              {batchVoRunning ? (
-                <button
-                  type="button"
-                  onClick={handleStopBatchVoiceover}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer transition-colors whitespace-nowrap"
-                >
-                  <Pause className="w-3.5 h-3.5 shrink-0" />
-                  Stop Batch
-                </button>
-              ) : (
-                <>
-                  {(() => {
-                    const pageMissing = visibleCards.filter(
-                      (c) => isTaskBillVoiceoverEligible(c.accountId, c.index) && !voiceoverMap[c.id]
-                    ).length;
-                    const allEligible = mergedCards.filter(
-                      (c) => isTaskBillVoiceoverEligible(c.accountId, c.index) && !voiceoverMap[c.id]
-                    );
-                    return (
-                      <>
-                        {pageMissing > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => void handleStartBatchVoiceover(visibleCards, 'Page')}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-blue-900 bg-white border border-blue-300 hover:bg-blue-100 rounded-lg cursor-pointer transition-colors whitespace-nowrap"
-                          >
-                            Generate Page ({pageMissing})
-                          </button>
-                        )}
-                        {allEligible.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => void handleStartBatchVoiceover(allEligible, 'All')}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer transition-colors whitespace-nowrap shadow-xs"
-                          >
-                            <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                            Generate All Remaining ({allEligible.length})
-                          </button>
-                        )}
-                      </>
-                    );
-                  })()}
-                </>
-              )}
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-extrabold text-blue-950 truncate">
+                Arlo Deep Hindi Voiceovers (#201–#800) ·{' '}
+                <span className="tabular-nums text-blue-700">
+                  {getReadyTaskBillVoiceoverCount()} / {TASKBILL_VOICEOVER_TOTAL_TARGET} Ready
+                </span>
+              </div>
+              <p className="text-[11px] text-blue-800/80 truncate">
+                Cards #001–#200 untouched · Direct MP3 playback &amp; download on ready cards (#201–#235)
+              </p>
             </div>
           </section>
         )}
@@ -2048,9 +1834,6 @@ export default function App() {
                 onDeleteOrArchive={handleDeleteOrArchive}
                 onRestore={handleRestore}
                 onPermanentDelete={handlePermanentDelete}
-                voiceoverInfo={voiceoverMap[card.id]}
-                voiceoverGenerating={generatingVoIds.has(card.id)}
-                onGenerateVoiceover={handleGenerateCardVoiceover}
               />
             ))}
           </div>
