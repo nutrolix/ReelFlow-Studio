@@ -326,7 +326,7 @@ export default function App() {
     const cardsQuery = query(
       collection(db, 'users', authUid, 'cardStates'),
       where('ownerId', '==', authUid),
-      limit(1500)
+      limit(3000)
     );
     const unsubCards = onSnapshot(
       cardsQuery,
@@ -592,21 +592,16 @@ export default function App() {
     [updateCard, cleanupCardCloudinary, addToast]
   );
 
-  // Persist BOTH locally (voiceDownloaded) and in Firestore (vocalCopied) so speech + audio sections stay permanently dark emerald even after logout/login or on another device
+  // Persist BOTH locally (voiceDownloaded) and in Firestore (vocalCopied) so speech + audio sections stay permanently dark emerald across ALL devices & logout/login
   const handleVoiceDownloaded = useCallback(
     (card: ScriptCard) => {
       const now = Date.now();
-      setOverrides((prev) =>
-        mergeCardPatch(prev, card.accountId, card.id, {
-          voiceDownloaded: true,
-          voiceDownloadedAt: now,
-          vocalCopied: true,
-          vocalCopiedAt: card.vocalCopiedAt || now,
-        })
-      );
+      const vocalTs = card.vocalCopiedAt || now;
       updateCard(card.accountId, card.id, {
+        voiceDownloaded: true,
+        voiceDownloadedAt: now,
         vocalCopied: true,
-        vocalCopiedAt: card.vocalCopiedAt || now,
+        vocalCopiedAt: vocalTs,
       });
     },
     [updateCard]

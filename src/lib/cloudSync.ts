@@ -426,7 +426,7 @@ export async function mergeLocalDataIntoCloud(
   const cardsCol = collection(db, 'users', uid, 'cardStates');
   const existingCloudCards = new Map<string, CardStatePatch>();
   try {
-    const cardSnap = await getDocs(query(cardsCol, where('ownerId', '==', uid), limit(1500)));
+    const cardSnap = await getDocs(query(cardsCol, where('ownerId', '==', uid), limit(3000)));
     cardSnap.forEach((d) => {
       existingCloudCards.set(d.id, cloudDocToCardPatch(d.data() as Record<string, unknown>));
     });
@@ -445,8 +445,18 @@ export async function mergeLocalDataIntoCloud(
       const cloudPatch = existingCloudCards.get(cardId);
       const ref = doc(db, 'users', uid, 'cardStates', cardId);
 
+      const localVocalDone = Boolean(localPatch.vocalCopied || localPatch.voiceDownloaded);
+      const localVocalTs = localPatch.vocalCopiedAt || localPatch.voiceDownloadedAt;
+
       if (!cloudPatch) {
-        const clean = sanitizeCardPatchForCloud(localPatch, false);
+        const promoted: CardStatePatch = localVocalDone
+          ? {
+              ...localPatch,
+              vocalCopied: true,
+              ...(localVocalTs ? { vocalCopiedAt: localVocalTs } : {}),
+            }
+          : localPatch;
+        const clean = sanitizeCardPatchForCloud(promoted, false);
         if (Object.keys(clean).length === 0) continue;
         batch.set(ref, {
           ...clean,
@@ -465,9 +475,9 @@ export async function mergeLocalDataIntoCloud(
           cloudPatch.vocalCopied === false && cloudPatch.status === 'active';
         const cloudExplicitlyResetTitle =
           cloudPatch.titleCopied === false && cloudPatch.status === 'active';
-        if (localPatch.vocalCopied && !cloudPatch.vocalCopied && !cloudExplicitlyResetVocal) {
+        if (localVocalDone && !cloudPatch.vocalCopied && !cloudExplicitlyResetVocal) {
           additive.vocalCopied = true;
-          if (localPatch.vocalCopiedAt) additive.vocalCopiedAt = localPatch.vocalCopiedAt;
+          if (localVocalTs) additive.vocalCopiedAt = localVocalTs;
         }
         if (localPatch.titleCopied && !cloudPatch.titleCopied && !cloudExplicitlyResetTitle) {
           additive.titleCopied = true;
