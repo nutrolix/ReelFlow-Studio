@@ -21,7 +21,12 @@ import {
 } from 'lucide-react';
 import type { BrandTheme } from '../lib/brandTheme';
 import { formatBytes, getVideoBlob } from '../lib/videoDb';
-import { getTaskBillVoiceover, isTaskBillVoiceoverEligible } from '../lib/voiceoverApi';
+import {
+  generateAndDownloadTaskBillVoiceover,
+  getTaskBillVoiceover,
+  isTaskBillVoiceoverEligible,
+  type GeneratedVoiceoverResult,
+} from '../lib/voiceoverApi';
 import type { ScriptCard } from '../types';
 
 interface ScriptCardItemProps {
@@ -44,6 +49,7 @@ interface ScriptCardItemProps {
   onDeleteOrArchive: (card: ScriptCard) => void;
   onRestore: (card: ScriptCard) => void;
   onPermanentDelete: (card: ScriptCard) => void;
+  onNotify?: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
 export const ScriptCardItem = memo(function ScriptCardItem({
@@ -66,12 +72,46 @@ export const ScriptCardItem = memo(function ScriptCardItem({
   onDeleteOrArchive,
   onRestore,
   onPermanentDelete,
+  onNotify,
 }: ScriptCardItemProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [syncingCloud, setSyncingCloud] = useState(false);
+  const [generatingVo, setGeneratingVo] = useState(false);
+  const [generatedVo, setGeneratedVo] = useState<GeneratedVoiceoverResult | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (generatedVo?.url) {
+        URL.revokeObjectURL(generatedVo.url);
+      }
+    };
+  }, [generatedVo]);
+
+  const handleGenerateAndDownloadVo = async () => {
+    if (generatingVo) return;
+    setGeneratingVo(true);
+    try {
+      const result = await generateAndDownloadTaskBillVoiceover(card.id, card.vocalScript);
+      setGeneratedVo((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return result;
+      });
+      onNotify?.(
+        `Arlo voiceover generated & downloaded for #${String(card.index).padStart(3, '0')}!`,
+        'success'
+      );
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Failed to generate Arlo voiceover.',
+        'error'
+      );
+    } finally {
+      setGeneratingVo(false);
+    }
+  };
   const [sharingIg, setSharingIg] = useState(false);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
@@ -395,9 +435,18 @@ export const ScriptCardItem = memo(function ScriptCardItem({
             {card.vocalScript}
           </p>
 
-          {/* Arlo Deep Hindi Voiceover — ONLY on TaskBill cards #201–#800 (100% static MP3, zero API calls) */}
+          {/* Arlo Deep Hindi Voiceover — ONLY on TaskBill cards #201–#800 */}
           {isTaskBillVoiceoverEligible(card.accountId, card.index) && (() => {
             const staticVo = getTaskBillVoiceover(card.id);
+            const readyVo = staticVo
+              ? {
+                  url: staticVo.url,
+                  fileName: staticVo.fileName,
+                  sizeBytes: staticVo.sizeBytes,
+                  format: 'mp3' as const,
+                }
+              : generatedVo;
+
             return (
               <div
                 className={`mt-3 pt-2.5 border-t flex flex-col gap-2 min-w-0 ${
@@ -413,17 +462,17 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                     <Volume2 className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">
                       Arlo Voiceover
-                      {staticVo
-                        ? ` · MP3 (${Math.max(1, Math.round(staticVo.sizeBytes / 1024))} KB)`
+                      {readyVo
+                        ? ` · ${readyVo.format.toUpperCase()} (${Math.max(1, Math.round(readyVo.sizeBytes / 1024))} KB)`
                         : ' · Deep Hindi'}
                     </span>
                   </span>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {staticVo ? (
+                    {readyVo ? (
                       <a
-                        href={staticVo.url}
-                        download={staticVo.fileName}
+                        href={readyVo.url}
+                        download={readyVo.fileName}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-extrabold rounded-lg transition-all whitespace-nowrap active:scale-95 ${
                           card.vocalCopied
                             ? 'bg-emerald-400 text-emerald-950 hover:bg-emerald-300'
@@ -431,27 +480,40 @@ export const ScriptCardItem = memo(function ScriptCardItem({
                         }`}
                       >
                         <Download className="w-3 h-3 shrink-0" />
-                        Download MP3
+                        Download {readyVo.format.toUpperCase()}
                       </a>
                     ) : (
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-md whitespace-nowrap ${
+                      <button
+                        type="button"
+                        onClick={() => void handleGenerateAndDownloadVo()}
+                        disabled={generatingVo}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-extrabold rounded-lg cursor-pointer transition-all whitespace-nowrap active:scale-95 disabled:opacity-60 ${
                           card.vocalCopied
-                            ? 'bg-emerald-900/80 text-emerald-200 border border-emerald-700/70'
-                            : 'bg-slate-100 text-slate-500 border border-slate-200'
+                            ? 'bg-emerald-400 text-emerald-950 hover:bg-emerald-300'
+                            : 'bg-blue-700 text-white hover:bg-blue-800 shadow-xs'
                         }`}
                       >
-                        Voiceover Pending
-                      </span>
+                        {generatingVo ? (
+                          <>
+                            <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
+                            Generating...
+                          </>
+                        ) : (
+                          <>
+                            <Download className="w-3 h-3 shrink-0" />
+                            Generate &amp; Download
+                          </>
+                        )}
+                      </button>
                     )}
                   </div>
                 </div>
 
-                {staticVo && (
+                {readyVo && (
                   <audio
                     controls
                     preload="none"
-                    src={staticVo.url}
+                    src={readyVo.url}
                     className="w-full h-8 rounded-lg"
                   />
                 )}

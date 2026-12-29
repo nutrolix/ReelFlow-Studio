@@ -1740,7 +1740,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-[11px] text-blue-800/80 truncate">
-                Cards #001–#200 untouched · Direct MP3 playback &amp; download on ready cards (#201–#235)
+                Cards #001–#200 untouched · #201–#235 ready MP3s · #236–#800 auto-download on generate
               </p>
             </div>
           </section>
@@ -1834,6 +1834,7 @@ export default function App() {
                 onDeleteOrArchive={handleDeleteOrArchive}
                 onRestore={handleRestore}
                 onPermanentDelete={handlePermanentDelete}
+                onNotify={addToast}
               />
             ))}
           </div>

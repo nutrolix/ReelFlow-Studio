@@ -25,10 +25,10 @@ const audioAi = new GoogleGenAI({
   },
 });
 
-const VOICEOVER_DIR = path.resolve(__dirname, 'data', 'voiceovers', 'taskbill');
+const VOICEOVER_DIR = path.resolve(__dirname, 'public', 'voiceovers', 'taskbill');
 const TASKBILL_VO_ID_RE = /^taskbill-(20[1-9]|2[1-9]\d|[3-7]\d\d|800)$/;
 const ARLO_VOICE_NAME = 'Arlo';
-const ARLO_TTS_MODEL = 'gemini-3.8-flash-tts';
+const ARLO_TTS_MODEL = process.env.TTS_MODEL || 'gemini-3.8-flash-lite-tts';
 const ARLO_STYLE_PROMPT =
   'Viral Indian Instagram Reel creator voiceover. Confident and clear, deep pitch. Start with a punchy, scroll-stopping hook, then switch to an energetic, confident, natural conversational Hindi pace. Use realistic human pitch ups and downs, clear emphasis on key words, slight excitement on offers, and brief pauses before punchlines and the CTA. Sound authentic and engaging—never flat, robotic, or like a newsreader.';
 
@@ -1056,10 +1056,16 @@ function handleTtsStatus(_req: Request, res: Response): void {
 
 async function handleTtsGenerate(req: Request, res: Response): Promise<void> {
   try {
-    const body = req.body as { cardId?: string; text?: string; force?: boolean };
+    const body = req.body as {
+      cardId?: string;
+      text?: string;
+      force?: boolean;
+      returnAudio?: boolean;
+    };
     const cardId = typeof body.cardId === 'string' ? body.cardId.trim() : '';
     const vocalText = typeof body.text === 'string' ? body.text.trim() : '';
     const force = Boolean(body.force);
+    const returnAudio = Boolean(body.returnAudio);
 
     if (!TASKBILL_VO_ID_RE.test(cardId)) {
       res.status(400).json({
@@ -1077,16 +1083,32 @@ async function handleTtsGenerate(req: Request, res: Response): Promise<void> {
       return;
     }
 
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({
+        success: false,
+        error: 'Server GEMINI_API_KEY is not configured. Add it in Environment Variables / Secrets.',
+      });
+      return;
+    }
+
     const result = await generateArloVoiceoverFile(cardId, vocalText, force);
+    const mimeType = result.format === 'mp3' ? 'audio/mpeg' : 'audio/wav';
+    const fileName = `${cardId}-arlo-voiceover.${result.format}`;
+    const audioBase64 = returnAudio ? fs.readFileSync(result.filePath).toString('base64') : undefined;
+
     res.json({
       success: true,
       cardId,
       voice: ARLO_VOICE_NAME,
+      model: ARLO_TTS_MODEL,
       format: result.format,
+      mimeType,
+      fileName,
       sizeBytes: result.sizeBytes,
       cached: result.cached,
       url: `/api/tts/audio/${cardId}`,
       downloadUrl: `/api/tts/download/${cardId}`,
+      ...(audioBase64 ? { audioBase64 } : {}),
     });
   } catch (err: unknown) {
     const e = err as { status?: number; message?: string };

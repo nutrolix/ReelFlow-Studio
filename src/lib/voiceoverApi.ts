@@ -197,3 +197,85 @@ export function getTaskBillVoiceover(cardId: string): StaticVoiceoverEntry | und
 export function getReadyTaskBillVoiceoverCount(): number {
   return Object.keys(STATIC_TASKBILL_VOICEOVERS).length;
 }
+
+export interface GeneratedVoiceoverResult {
+  url: string;
+  fileName: string;
+  sizeBytes: number;
+  format: 'mp3' | 'wav';
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+export function triggerAudioDownload(url: string, fileName: string): void {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+/**
+ * Generates an Arlo deep Hindi voiceover via the server-side /api/tts/generate proxy
+ * (using the server's GEMINI_API_KEY env var — zero API keys in browser code),
+ * creates a playable Blob URL, and triggers immediate automatic file download.
+ */
+export async function generateAndDownloadTaskBillVoiceover(
+  cardId: string,
+  text: string
+): Promise<GeneratedVoiceoverResult> {
+  const res = await fetch('/api/tts/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cardId, text, returnAudio: true }),
+  });
+
+  const rawText = await res.text();
+  let data: {
+    success?: boolean;
+    error?: string;
+    format?: 'mp3' | 'wav';
+    mimeType?: string;
+    fileName?: string;
+    sizeBytes?: number;
+    audioBase64?: string;
+  } | null = null;
+
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    throw new Error(
+      `TTS API unavailable (${res.status}). Make sure /api/tts/generate is deployed and GEMINI_API_KEY is set on the server.`
+    );
+  }
+
+  if (!res.ok || !data?.success || !data.audioBase64) {
+    throw new Error(data?.error || `Voiceover generation failed (${res.status}).`);
+  }
+
+  const format: 'mp3' | 'wav' = data.format === 'mp3' ? 'mp3' : 'wav';
+  const mimeType = data.mimeType || (format === 'mp3' ? 'audio/mpeg' : 'audio/wav');
+  const fileName = data.fileName || `${cardId}-arlo-voiceover.${format}`;
+  const blob = base64ToBlob(data.audioBase64, mimeType);
+  const url = URL.createObjectURL(blob);
+
+  triggerAudioDownload(url, fileName);
+
+  return {
+    url,
+    fileName,
+    sizeBytes: data.sizeBytes || blob.size,
+    format,
+  };
+}
+
