@@ -411,8 +411,8 @@ export const ScriptCardItem = memo(function ScriptCardItem({
             >
               <Mic className="w-3.5 h-3.5 shrink-0" />
               <span className="leading-snug truncate">
-                <span className="sm:hidden">30s वॉयस-ओवर (हिंदी)</span>
-                <span className="hidden sm:inline">30 सेकंड वॉयस-ओवर स्क्रिप्ट (देवनागरी हिंदी)</span>
+                <span className="sm:hidden">30–40s वॉयस-ओवर (हिंदी)</span>
+                <span className="hidden sm:inline">30–40 सेकंड वॉयस-ओवर स्क्रिप्ट (देवनागरी हिंदी)</span>
               </span>
             </span>
             <button

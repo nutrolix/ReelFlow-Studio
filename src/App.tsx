@@ -68,6 +68,7 @@ import {
   getBaseCardsForAccount,
   slugifyFilename,
 } from './lib/scriptGenerator';
+import { expandCardTo30to40Sec } from './lib/scriptDurationExpander';
 import {
   createBackupJson,
   downloadTextFile,
@@ -436,8 +437,16 @@ export default function App() {
     const accOverrides = overrides[activeAccount.id] || {};
     return base.map((card) => {
       const patch = accOverrides[card.id];
-      if (!patch) return card;
-      return { ...card, ...patch };
+      const mergedCard = patch ? { ...card, ...patch } : card;
+      // Only expand uncolored, active, unedited cards to 30–40s — leave every colored/used/edited card 100% untouched!
+      const isUncoloredUntouched =
+        mergedCard.status === 'active' &&
+        !mergedCard.vocalCopied &&
+        !mergedCard.titleCopied &&
+        !mergedCard.voiceDownloaded &&
+        !patch?.vocalScript &&
+        !patch?.aiEnhanced;
+      return isUncoloredUntouched ? expandCardTo30to40Sec(mergedCard) : mergedCard;
     });
   }, [activeAccount, overrides]);
 
@@ -573,6 +582,9 @@ export default function App() {
       const patch: CardStatePatch = {
         vocalCopied: true,
         vocalCopiedAt: now,
+        vocalScript: card.vocalScript,
+        wordCount: card.wordCount,
+        estimatedSeconds: card.estimatedSeconds,
         ...(willComplete ? { status: 'completed', completedAt: now } : {}),
       };
       // Lock state immediately BEFORE async clipboard call so UI always turns dark reliably
@@ -592,7 +604,7 @@ export default function App() {
     [updateCard, cleanupCardCloudinary, addToast]
   );
 
-  // Persist BOTH locally (voiceDownloaded) and in Firestore (vocalCopied) so speech + audio sections stay permanently dark emerald across ALL devices & logout/login
+  // Persist BOTH locally (voiceDownloaded) and in Firestore (vocalCopied + exact expanded script) so speech + audio stay locked permanently across ALL devices & logout/login
   const handleVoiceDownloaded = useCallback(
     (card: ScriptCard) => {
       const now = Date.now();
@@ -602,6 +614,9 @@ export default function App() {
         voiceDownloadedAt: now,
         vocalCopied: true,
         vocalCopiedAt: vocalTs,
+        vocalScript: card.vocalScript,
+        wordCount: card.wordCount,
+        estimatedSeconds: card.estimatedSeconds,
       });
     },
     [updateCard]
