@@ -592,28 +592,38 @@ export default function App() {
     [updateCard, cleanupCardCloudinary, addToast]
   );
 
-  // Persist voiceDownloaded strictly in localStorage overrides (keeps existing Firestore rules intact)
-  const handleVoiceDownloaded = useCallback((card: ScriptCard) => {
-    const now = Date.now();
-    setOverrides((prev) =>
-      mergeCardPatch(prev, card.accountId, card.id, {
-        voiceDownloaded: true,
-        voiceDownloadedAt: now,
-      })
-    );
-  }, []);
+  // Persist BOTH locally (voiceDownloaded) and in Firestore (vocalCopied) so speech + audio sections stay permanently dark emerald even after logout/login or on another device
+  const handleVoiceDownloaded = useCallback(
+    (card: ScriptCard) => {
+      const now = Date.now();
+      setOverrides((prev) =>
+        mergeCardPatch(prev, card.accountId, card.id, {
+          voiceDownloaded: true,
+          voiceDownloadedAt: now,
+          vocalCopied: true,
+          vocalCopiedAt: card.vocalCopiedAt || now,
+        })
+      );
+      updateCard(card.accountId, card.id, {
+        vocalCopied: true,
+        vocalCopiedAt: card.vocalCopiedAt || now,
+      });
+    },
+    [updateCard]
+  );
 
   const handleCopyTitle = useCallback(
     (card: ScriptCard) => {
       const fullTitle = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`.trim();
       const now = Date.now();
-      const willComplete = card.vocalCopied && card.status === 'active';
+      // Final title copy immediately completes & moves the card to Deleted tab
+      const willComplete = card.status === 'active';
       const patch: CardStatePatch = {
         titleCopied: true,
         titleCopiedAt: now,
         ...(willComplete ? { status: 'completed', completedAt: now } : {}),
       };
-      // Lock state immediately BEFORE async clipboard call so UI always turns dark reliably
+      // Lock state immediately BEFORE async clipboard call so UI always turns dark & removes reliably
       updateCard(card.accountId, card.id, patch);
       void copyTextToClipboard(fullTitle);
 

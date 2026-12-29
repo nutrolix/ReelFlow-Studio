@@ -124,7 +124,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
   const canPublish = hasVideo && metaConfigured;
   const bothCopied = Boolean(card.vocalCopied && card.titleCopied);
   const anyCopied = Boolean(card.vocalCopied || card.titleCopied);
-  const voiceDone = Boolean(card.voiceDownloaded);
+  const voiceDone = Boolean(card.voiceDownloaded || card.vocalCopied);
   const anyActiveHighlight = Boolean(anyCopied || voiceDone);
 
   // Clean up only blob: URLs when previewUrl changes or unmounts
@@ -395,10 +395,10 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           </div>
         </div>
 
-        {/* Section 1: 30-Second Devanagari Hindi Vocal Script — DARK EMERALD WHEN COPIED (all accounts) */}
+        {/* Section 1: 30-Second Devanagari Hindi Vocal Script — DARK EMERALD WHEN COPIED OR VOICE DOWNLOADED */}
         <div
           className={`rounded-xl border-2 p-3.5 sm:p-4 transition-all duration-200 min-w-0 ${
-            card.vocalCopied
+            voiceDone
               ? 'bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 border-emerald-950 shadow-md shadow-emerald-950/20'
               : `${theme.vocalTint} border`
           }`}
@@ -406,7 +406,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           <div className="flex items-center justify-between gap-2 mb-2.5 min-w-0">
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold tracking-wide min-w-0 ${
-                card.vocalCopied ? 'text-emerald-200' : theme.vocalLabel
+                voiceDone ? 'text-emerald-200' : theme.vocalLabel
               }`}
             >
               <Mic className="w-3.5 h-3.5 shrink-0" />
@@ -419,12 +419,12 @@ export const ScriptCardItem = memo(function ScriptCardItem({
               type="button"
               onClick={() => onCopyVocal(card)}
               className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-extrabold rounded-lg cursor-pointer transition-all whitespace-nowrap shrink-0 active:scale-95 ${
-                card.vocalCopied
+                voiceDone
                   ? 'bg-white text-emerald-950 border border-emerald-200 shadow-sm hover:bg-emerald-50'
                   : theme.vocalBtn
               }`}
             >
-              {card.vocalCopied ? (
+              {voiceDone ? (
                 <>
                   <Check className="w-3.5 h-3.5 shrink-0 text-emerald-700 stroke-[3]" />
                   Vocal Copied
@@ -439,7 +439,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           </div>
           <p
             className={`font-hindi text-[14.5px] sm:text-[15.5px] leading-[1.78] sm:leading-[1.82] font-medium break-words ${
-              card.vocalCopied ? 'text-white' : 'text-slate-800'
+              voiceDone ? 'text-white' : 'text-slate-800'
             }`}
           >
             {card.vocalScript}
