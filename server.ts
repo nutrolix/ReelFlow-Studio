@@ -1,13 +1,41 @@
 import 'dotenv/config';
+import { execFile } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
+import { promisify } from 'util';
+import { GoogleGenAI } from '@google/genai';
 import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
+const execFileAsync = promisify(execFile);
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Dedicated v1beta client for Gemini 3.8 TTS (module-scope singleton)
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+const VOICEOVER_DIR = path.resolve(__dirname, 'data', 'voiceovers', 'taskbill');
+const TASKBILL_VO_ID_RE = /^taskbill-(20[1-9]|2[1-9]\d|[3-7]\d\d|800)$/;
+const ARLO_VOICE_NAME = 'Arlo';
+const ARLO_TTS_MODEL = 'gemini-3.8-flash-tts';
+const ARLO_STYLE_PROMPT =
+  'Viral Indian Instagram Reel creator voiceover. Confident and clear, deep pitch. Start with a punchy, scroll-stopping hook, then switch to an energetic, confident, natural conversational Hindi pace. Use realistic human pitch ups and downs, clear emphasis on key words, slight excitement on offers, and brief pauses before punchlines and the CTA. Sound authentic and engaging—never flat, robotic, or like a newsreader.';
+
+const inFlightVoiceovers = new Map<
+  string,
+  Promise<{ filePath: string; format: 'mp3' | 'wav'; sizeBytes: number; cached: boolean }>
+>();
 
 const PORT = Number(process.env.PORT) || 3000;
 const GRAPH_API_BASE = 'https://graph.facebook.com/v21.0';
@@ -873,12 +901,248 @@ async function handleCronDailyPublish(req: Request, res: Response): Promise<void
   }
 }
 
+function findCachedVoiceover(cardId: string): { filePath: string; format: 'mp3' | 'wav'; sizeBytes: number } | null {
+  if (!TASKBILL_VO_ID_RE.test(cardId)) return null;
+  const mp3Path = path.join(VOICEOVER_DIR, `${cardId}.mp3`);
+  if (fs.existsSync(mp3Path)) {
+    const stat = fs.statSync(mp3Path);
+    if (stat.size > 1000) return { filePath: mp3Path, format: 'mp3', sizeBytes: stat.size };
+  }
+  const wavPath = path.join(VOICEOVER_DIR, `${cardId}.wav`);
+  if (fs.existsSync(wavPath)) {
+    const stat = fs.statSync(wavPath);
+    if (stat.size > 1000) return { filePath: wavPath, format: 'wav', sizeBytes: stat.size };
+  }
+  return null;
+}
+
+async function generateArloVoiceoverFile(
+  cardId: string,
+  vocalText: string,
+  forceRegenerate: boolean
+): Promise<{ filePath: string; format: 'mp3' | 'wav'; sizeBytes: number; cached: boolean }> {
+  if (!forceRegenerate) {
+    const existing = findCachedVoiceover(cardId);
+    if (existing) return { ...existing, cached: true };
+  }
+
+  const existingPromise = inFlightVoiceovers.get(cardId);
+  if (existingPromise && !forceRegenerate) {
+    return existingPromise;
+  }
+
+  const task = (async () => {
+    if (!process.env.GEMINI_API_KEY) {
+      throw Object.assign(new Error('Gemini API key is not configured on the server.'), { status: 500 });
+    }
+
+    fs.mkdirSync(VOICEOVER_DIR, { recursive: true });
+
+    const interaction = await audioAi.interactions.create({
+      model: ARLO_TTS_MODEL,
+      input: [
+        {
+          type: 'text',
+          text: vocalText,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: ARLO_STYLE_PROMPT,
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: 'hi-IN',
+            voice: ARLO_VOICE_NAME,
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const base64Audio = interaction.output_audio?.data;
+    if (!base64Audio) {
+      throw new Error('TTS model returned no audio data.');
+    }
+
+    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    const tmpWav = path.join(VOICEOVER_DIR, `${cardId}.tmp.${Date.now()}.wav`);
+    const finalMp3 = path.join(VOICEOVER_DIR, `${cardId}.mp3`);
+    const tmpMp3 = path.join(VOICEOVER_DIR, `${cardId}.tmp.${Date.now()}.mp3`);
+    const finalWav = path.join(VOICEOVER_DIR, `${cardId}.wav`);
+
+    fs.writeFileSync(tmpWav, wavBuffer);
+
+    try {
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-i',
+        tmpWav,
+        '-codec:a',
+        'libmp3lame',
+        '-b:a',
+        '64k',
+        '-ac',
+        '1',
+        '-ar',
+        '24000',
+        tmpMp3,
+      ]);
+      fs.renameSync(tmpMp3, finalMp3);
+      if (fs.existsSync(tmpWav)) fs.unlinkSync(tmpWav);
+      if (fs.existsSync(finalWav)) fs.unlinkSync(finalWav);
+      const sizeBytes = fs.statSync(finalMp3).size;
+      return { filePath: finalMp3, format: 'mp3' as const, sizeBytes, cached: false };
+    } catch {
+      // Fallback to raw WAV cleanly if ffmpeg is unavailable
+      if (fs.existsSync(tmpMp3)) fs.unlinkSync(tmpMp3);
+      fs.renameSync(tmpWav, finalWav);
+      const sizeBytes = fs.statSync(finalWav).size;
+      return { filePath: finalWav, format: 'wav' as const, sizeBytes, cached: false };
+    }
+  })();
+
+  inFlightVoiceovers.set(cardId, task);
+  try {
+    return await task;
+  } finally {
+    inFlightVoiceovers.delete(cardId);
+  }
+}
+
+function handleTtsStatus(_req: Request, res: Response): void {
+  try {
+    const items: Record<string, { format: 'mp3' | 'wav'; sizeBytes: number; url: string; downloadUrl: string }> = {};
+    if (fs.existsSync(VOICEOVER_DIR)) {
+      const files = fs.readdirSync(VOICEOVER_DIR);
+      for (const file of files) {
+        if (file.includes('.tmp.')) continue;
+        const m = file.match(/^(taskbill-(?:20[1-9]|2[1-9]\d|[3-7]\d\d|800))\.(mp3|wav)$/);
+        if (!m) continue;
+        const cardId = m[1];
+        const format = m[2] as 'mp3' | 'wav';
+        const full = path.join(VOICEOVER_DIR, file);
+        const stat = fs.statSync(full);
+        if (stat.size <= 1000) continue;
+        // Prefer mp3 if both ever existed
+        if (items[cardId] && items[cardId].format === 'mp3' && format === 'wav') continue;
+        items[cardId] = {
+          format,
+          sizeBytes: stat.size,
+          url: `/api/tts/audio/${cardId}`,
+          downloadUrl: `/api/tts/download/${cardId}`,
+        };
+      }
+    }
+    res.json({
+      ok: true,
+      voice: ARLO_VOICE_NAME,
+      model: ARLO_TTS_MODEL,
+      totalTarget: 600,
+      readyCount: Object.keys(items).length,
+      items,
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to read voiceover cache status.',
+    });
+  }
+}
+
+async function handleTtsGenerate(req: Request, res: Response): Promise<void> {
+  try {
+    const body = req.body as { cardId?: string; text?: string; force?: boolean };
+    const cardId = typeof body.cardId === 'string' ? body.cardId.trim() : '';
+    const vocalText = typeof body.text === 'string' ? body.text.trim() : '';
+    const force = Boolean(body.force);
+
+    if (!TASKBILL_VO_ID_RE.test(cardId)) {
+      res.status(400).json({
+        success: false,
+        error: 'Voiceover generation is enabled only for TaskBill cards #201–#800.',
+      });
+      return;
+    }
+
+    if (!vocalText || vocalText.length > 2500) {
+      res.status(400).json({
+        success: false,
+        error: 'Valid vocal script text (1–2500 chars) is required.',
+      });
+      return;
+    }
+
+    const result = await generateArloVoiceoverFile(cardId, vocalText, force);
+    res.json({
+      success: true,
+      cardId,
+      voice: ARLO_VOICE_NAME,
+      format: result.format,
+      sizeBytes: result.sizeBytes,
+      cached: result.cached,
+      url: `/api/tts/audio/${cardId}`,
+      downloadUrl: `/api/tts/download/${cardId}`,
+    });
+  } catch (err: unknown) {
+    const e = err as { status?: number; message?: string };
+    const status = e?.status === 429 ? 429 : e?.status === 403 || e?.status === 400 ? e.status : 502;
+    res.status(status).json({
+      success: false,
+      error: e?.message || 'Voiceover generation failed.',
+    });
+  }
+}
+
+function handleTtsServe(req: Request, res: Response, asDownload: boolean): void {
+  const cardId = typeof req.params.cardId === 'string' ? req.params.cardId.trim() : '';
+  if (!TASKBILL_VO_ID_RE.test(cardId)) {
+    res.status(400).json({ error: 'Invalid TaskBill card ID.' });
+    return;
+  }
+
+  const cached = findCachedVoiceover(cardId);
+  if (!cached) {
+    res.status(404).json({ error: 'Voiceover not generated yet for this card.' });
+    return;
+  }
+
+  const mime = cached.format === 'mp3' ? 'audio/mpeg' : 'audio/wav';
+  const fileName = `${cardId}-arlo-voiceover.${cached.format}`;
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  if (asDownload) {
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  }
+  res.sendFile(cached.filePath);
+}
+
 async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.get('/api/tts/status', (req, res) => {
+    handleTtsStatus(req, res);
+  });
+
+  app.post('/api/tts/generate', (req, res) => {
+    void handleTtsGenerate(req, res);
+  });
+
+  app.get('/api/tts/audio/:cardId', (req, res) => {
+    handleTtsServe(req, res, false);
+  });
+
+  app.get('/api/tts/download/:cardId', (req, res) => {
+    handleTtsServe(req, res, true);
   });
 
   app.post('/api/cloudinary/delete', (req, res) => {
