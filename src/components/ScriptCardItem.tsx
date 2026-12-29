@@ -24,7 +24,6 @@ import { formatBytes, getVideoBlob } from '../lib/videoDb';
 import {
   generateAndDownloadTaskBillVoiceover,
   getTaskBillVoiceover,
-  isTaskBillVoiceoverEligible,
   type GeneratedVoiceoverResult,
 } from '../lib/voiceoverApi';
 import type { ScriptCard } from '../types';
@@ -49,6 +48,7 @@ interface ScriptCardItemProps {
   onDeleteOrArchive: (card: ScriptCard) => void;
   onRestore: (card: ScriptCard) => void;
   onPermanentDelete: (card: ScriptCard) => void;
+  onVoiceDownloaded?: (card: ScriptCard) => void;
   onNotify?: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
@@ -72,6 +72,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
   onDeleteOrArchive,
   onRestore,
   onPermanentDelete,
+  onVoiceDownloaded,
   onNotify,
 }: ScriptCardItemProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -99,6 +100,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
         if (prev?.url) URL.revokeObjectURL(prev.url);
         return result;
       });
+      onVoiceDownloaded?.(card);
       onNotify?.(
         `Arlo voiceover generated & downloaded for #${String(card.index).padStart(3, '0')}!`,
         'success'
@@ -122,6 +124,8 @@ export const ScriptCardItem = memo(function ScriptCardItem({
   const canPublish = hasVideo && metaConfigured;
   const bothCopied = Boolean(card.vocalCopied && card.titleCopied);
   const anyCopied = Boolean(card.vocalCopied || card.titleCopied);
+  const voiceDone = Boolean(card.voiceDownloaded);
+  const anyActiveHighlight = Boolean(anyCopied || voiceDone);
 
   // Clean up only blob: URLs when previewUrl changes or unmounts
   useEffect(() => {
@@ -234,17 +238,17 @@ export const ScriptCardItem = memo(function ScriptCardItem({
       className={`group relative w-full max-w-full min-w-0 overflow-hidden bg-white rounded-2xl transition-all duration-200 hover:-translate-y-0.5 flex flex-col ${
         bothCopied
           ? 'border-2 border-emerald-900 shadow-lg shadow-emerald-900/20'
-          : anyCopied
+          : anyActiveHighlight
           ? 'border-2 border-emerald-700 shadow-md shadow-emerald-700/15'
           : `border border-slate-200/90 shadow-sm hover:shadow-xl ${theme.cardHoverBorder}`
       }`}
     >
-      {/* Stylish top accent ribbon — turns deep dark emerald on any copy */}
+      {/* Stylish top accent ribbon — turns deep dark emerald on copy or voice download */}
       <div
         className={`h-2 w-full ${
           bothCopied
             ? 'bg-gradient-to-r from-emerald-950 via-emerald-800 to-teal-900'
-            : anyCopied
+            : anyActiveHighlight
             ? 'bg-gradient-to-r from-emerald-800 via-teal-700 to-emerald-900'
             : theme.cardTopBar
         }`}
@@ -256,7 +260,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           <div className="flex items-center flex-wrap gap-x-1.5 sm:gap-x-2 gap-y-1 text-xs text-slate-500 min-w-0 flex-1">
             <span
               className={`font-mono font-extrabold tabular-nums text-[13px] ${
-                anyCopied ? 'text-emerald-900' : theme.indexText
+                anyActiveHighlight ? 'text-emerald-900' : theme.indexText
               }`}
             >
               #{String(card.index).padStart(3, '0')}
@@ -264,7 +268,7 @@ export const ScriptCardItem = memo(function ScriptCardItem({
             <span aria-hidden="true">·</span>
             <span
               className={`font-hindi font-semibold truncate ${
-                anyCopied ? 'text-emerald-900' : theme.angleText
+                anyActiveHighlight ? 'text-emerald-900' : theme.angleText
               }`}
             >
               {card.angle}
@@ -283,6 +287,12 @@ export const ScriptCardItem = memo(function ScriptCardItem({
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-800 text-white text-[10px] font-bold">
                 <Check className="w-2.5 h-2.5" />
                 1/2 Copied
+              </span>
+            )}
+            {voiceDone && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-900 text-white text-[10px] font-bold">
+                <Check className="w-2.5 h-2.5" />
+                Voice Done
               </span>
             )}
             {card.aiEnhanced && (
@@ -434,93 +444,102 @@ export const ScriptCardItem = memo(function ScriptCardItem({
           >
             {card.vocalScript}
           </p>
+        </div>
 
-          {/* Arlo Deep Hindi Voiceover — ONLY on TaskBill cards #201–#800 */}
-          {isTaskBillVoiceoverEligible(card.accountId, card.index) && (() => {
-            const staticVo = getTaskBillVoiceover(card.id);
-            const readyVo = staticVo
-              ? {
-                  url: staticVo.url,
-                  fileName: staticVo.fileName,
-                  sizeBytes: staticVo.sizeBytes,
-                  format: 'mp3' as const,
-                }
-              : generatedVo;
+        {/* Section 1B: Arlo Deep Hindi Voiceover — Available on ALL cards across ALL accounts */}
+        {(() => {
+          const staticVo = getTaskBillVoiceover(card.id);
+          const readyVo = staticVo
+            ? {
+                url: staticVo.url,
+                fileName: staticVo.fileName,
+                sizeBytes: staticVo.sizeBytes,
+                format: 'mp3' as const,
+              }
+            : generatedVo;
 
-            return (
-              <div
-                className={`mt-3 pt-2.5 border-t flex flex-col gap-2 min-w-0 ${
-                  card.vocalCopied ? 'border-emerald-700/70' : 'border-blue-200/70'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-[11px] font-bold min-w-0 ${
-                      card.vocalCopied ? 'text-emerald-200' : 'text-blue-900'
-                    }`}
-                  >
-                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
-                      Arlo Voiceover
-                      {readyVo
-                        ? ` · ${readyVo.format.toUpperCase()} (${Math.max(1, Math.round(readyVo.sizeBytes / 1024))} KB)`
-                        : ' · Deep Hindi'}
-                    </span>
+          return (
+            <div
+              className={`rounded-xl border-2 p-3.5 flex flex-col gap-2.5 transition-all duration-200 min-w-0 ${
+                voiceDone
+                  ? 'bg-gradient-to-br from-slate-950 via-emerald-950 to-teal-950 border-emerald-950 shadow-md shadow-emerald-950/20'
+                  : 'bg-blue-50/75 border-blue-200/90'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <span
+                  className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold min-w-0 ${
+                    voiceDone ? 'text-emerald-300' : 'text-blue-900'
+                  }`}
+                >
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    Arlo Voiceover
+                    {readyVo
+                      ? ` · ${readyVo.format.toUpperCase()} (${Math.max(1, Math.round(readyVo.sizeBytes / 1024))} KB)`
+                      : ' · Deep Hindi'}
                   </span>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {readyVo ? (
-                      <a
-                        href={readyVo.url}
-                        download={readyVo.fileName}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-extrabold rounded-lg transition-all whitespace-nowrap active:scale-95 ${
-                          card.vocalCopied
-                            ? 'bg-emerald-400 text-emerald-950 hover:bg-emerald-300'
-                            : 'bg-blue-700 text-white hover:bg-blue-800 shadow-xs'
-                        }`}
-                      >
-                        <Download className="w-3 h-3 shrink-0" />
-                        Download {readyVo.format.toUpperCase()}
-                      </a>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleGenerateAndDownloadVo()}
-                        disabled={generatingVo}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-extrabold rounded-lg cursor-pointer transition-all whitespace-nowrap active:scale-95 disabled:opacity-60 ${
-                          card.vocalCopied
-                            ? 'bg-emerald-400 text-emerald-950 hover:bg-emerald-300'
-                            : 'bg-blue-700 text-white hover:bg-blue-800 shadow-xs'
-                        }`}
-                      >
-                        {generatingVo ? (
-                          <>
-                            <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
-                            Generating...
-                          </>
-                        ) : (
-                          <>
-                            <Download className="w-3 h-3 shrink-0" />
-                            Generate &amp; Download
-                          </>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {readyVo && (
-                  <audio
-                    controls
-                    preload="none"
-                    src={readyVo.url}
-                    className="w-full h-8 rounded-lg"
-                  />
+                </span>
+                {voiceDone && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-400/20 text-emerald-200 text-[10px] font-bold shrink-0">
+                    <Check className="w-3 h-3 shrink-0" />
+                    Downloaded
+                  </span>
                 )}
               </div>
-            );
-          })()}
-        </div>
+
+              {readyVo ? (
+                <a
+                  href={readyVo.url}
+                  download={readyVo.fileName}
+                  onClick={() => onVoiceDownloaded?.(card)}
+                  className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-3 text-xs sm:text-[13px] font-extrabold rounded-xl transition-all whitespace-nowrap active:scale-[0.98] shadow-sm ${
+                    voiceDone
+                      ? 'bg-emerald-400 text-emerald-950 hover:bg-emerald-300'
+                      : 'bg-blue-700 text-white hover:bg-blue-800'
+                  }`}
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  {voiceDone
+                    ? `Download Again (${readyVo.format.toUpperCase()})`
+                    : `Download Voiceover (${readyVo.format.toUpperCase()})`}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateAndDownloadVo()}
+                  disabled={generatingVo}
+                  className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-3 text-xs sm:text-[13px] font-extrabold rounded-xl cursor-pointer transition-all whitespace-nowrap active:scale-[0.98] shadow-sm disabled:opacity-65 ${
+                    voiceDone
+                      ? 'bg-emerald-400 text-emerald-950 hover:bg-emerald-300'
+                      : 'bg-blue-700 text-white hover:bg-blue-800'
+                  }`}
+                >
+                  {generatingVo ? (
+                    <>
+                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                      Generating Voiceover...
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4 shrink-0" />
+                      Generate &amp; Download Voiceover
+                    </>
+                  )}
+                </button>
+              )}
+
+              {readyVo && (
+                <audio
+                  controls
+                  preload="none"
+                  src={readyVo.url}
+                  className="w-full h-9 rounded-lg"
+                />
+              )}
+            </div>
+          );
+        })()}
 
         {/* Section 2: SEO Title + Exactly 2 Trending Hashtags — DARK SLATE-EMERALD WHEN COPIED (all accounts) */}
         <div

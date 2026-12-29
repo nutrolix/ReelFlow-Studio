@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import type { IncomingMessage, ServerResponse } from 'http';
 
-const TASKBILL_VO_ID_RE = /^taskbill-(20[1-9]|2[1-9]\d|[3-7]\d\d|800)$/;
+const CARD_ID_RE = /^[a-z0-9][a-z0-9_-]{1,80}$/i;
 const ARLO_VOICE_NAME = 'Arlo';
 const DEFAULT_TTS_MODEL = process.env.TTS_MODEL || 'gemini-3.8-flash-lite-tts';
 const ARLO_STYLE_PROMPT =
@@ -79,10 +79,10 @@ export default async function handler(req: ServerlessRequest, res: ServerRespons
     const cardId = typeof body.cardId === 'string' ? body.cardId.trim() : '';
     const vocalText = typeof body.text === 'string' ? body.text.trim() : '';
 
-    if (!TASKBILL_VO_ID_RE.test(cardId)) {
+    if (!CARD_ID_RE.test(cardId)) {
       sendJson(res, 400, {
         success: false,
-        error: 'Voiceover generation is enabled only for TaskBill cards #201–#800.',
+        error: 'Valid cardId is required.',
       });
       return;
     }

@@ -25,8 +25,10 @@ const audioAi = new GoogleGenAI({
   },
 });
 
-const VOICEOVER_DIR = path.resolve(__dirname, 'public', 'voiceovers', 'taskbill');
-const TASKBILL_VO_ID_RE = /^taskbill-(20[1-9]|2[1-9]\d|[3-7]\d\d|800)$/;
+const VOICEOVER_ROOT_DIR = path.resolve(__dirname, 'public', 'voiceovers');
+const VOICEOVER_DIR = path.join(VOICEOVER_ROOT_DIR, 'taskbill');
+const VOICEOVER_GENERATED_DIR = path.join(VOICEOVER_ROOT_DIR, 'generated');
+const CARD_ID_RE = /^[a-z0-9][a-z0-9_-]{1,80}$/i;
 const ARLO_VOICE_NAME = 'Arlo';
 const ARLO_TTS_MODEL = process.env.TTS_MODEL || 'gemini-3.8-flash-lite-tts';
 const ARLO_STYLE_PROMPT =
@@ -902,13 +904,14 @@ async function handleCronDailyPublish(req: Request, res: Response): Promise<void
 }
 
 function findCachedVoiceover(cardId: string): { filePath: string; format: 'mp3' | 'wav'; sizeBytes: number } | null {
-  if (!TASKBILL_VO_ID_RE.test(cardId)) return null;
-  const mp3Path = path.join(VOICEOVER_DIR, `${cardId}.mp3`);
+  if (!CARD_ID_RE.test(cardId)) return null;
+  const targetDir = cardId.startsWith('taskbill-') ? VOICEOVER_DIR : VOICEOVER_GENERATED_DIR;
+  const mp3Path = path.join(targetDir, `${cardId}.mp3`);
   if (fs.existsSync(mp3Path)) {
     const stat = fs.statSync(mp3Path);
     if (stat.size > 1000) return { filePath: mp3Path, format: 'mp3', sizeBytes: stat.size };
   }
-  const wavPath = path.join(VOICEOVER_DIR, `${cardId}.wav`);
+  const wavPath = path.join(targetDir, `${cardId}.wav`);
   if (fs.existsSync(wavPath)) {
     const stat = fs.statSync(wavPath);
     if (stat.size > 1000) return { filePath: wavPath, format: 'wav', sizeBytes: stat.size };
@@ -936,7 +939,8 @@ async function generateArloVoiceoverFile(
       throw Object.assign(new Error('Gemini API key is not configured on the server.'), { status: 500 });
     }
 
-    fs.mkdirSync(VOICEOVER_DIR, { recursive: true });
+    const targetDir = cardId.startsWith('taskbill-') ? VOICEOVER_DIR : VOICEOVER_GENERATED_DIR;
+    fs.mkdirSync(targetDir, { recursive: true });
 
     const interaction = await audioAi.interactions.create({
       model: ARLO_TTS_MODEL,
@@ -970,10 +974,10 @@ async function generateArloVoiceoverFile(
     }
 
     const wavBuffer = Buffer.from(base64Audio, 'base64');
-    const tmpWav = path.join(VOICEOVER_DIR, `${cardId}.tmp.${Date.now()}.wav`);
-    const finalMp3 = path.join(VOICEOVER_DIR, `${cardId}.mp3`);
-    const tmpMp3 = path.join(VOICEOVER_DIR, `${cardId}.tmp.${Date.now()}.mp3`);
-    const finalWav = path.join(VOICEOVER_DIR, `${cardId}.wav`);
+    const tmpWav = path.join(targetDir, `${cardId}.tmp.${Date.now()}.wav`);
+    const finalMp3 = path.join(targetDir, `${cardId}.mp3`);
+    const tmpMp3 = path.join(targetDir, `${cardId}.tmp.${Date.now()}.mp3`);
+    const finalWav = path.join(targetDir, `${cardId}.wav`);
 
     fs.writeFileSync(tmpWav, wavBuffer);
 
@@ -985,7 +989,7 @@ async function generateArloVoiceoverFile(
         '-codec:a',
         'libmp3lame',
         '-b:a',
-        '64k',
+        '32k',
         '-ac',
         '1',
         '-ar',
@@ -1067,10 +1071,10 @@ async function handleTtsGenerate(req: Request, res: Response): Promise<void> {
     const force = Boolean(body.force);
     const returnAudio = Boolean(body.returnAudio);
 
-    if (!TASKBILL_VO_ID_RE.test(cardId)) {
+    if (!CARD_ID_RE.test(cardId)) {
       res.status(400).json({
         success: false,
-        error: 'Voiceover generation is enabled only for TaskBill cards #201–#800.',
+        error: 'Valid cardId is required.',
       });
       return;
     }
@@ -1122,8 +1126,8 @@ async function handleTtsGenerate(req: Request, res: Response): Promise<void> {
 
 function handleTtsServe(req: Request, res: Response, asDownload: boolean): void {
   const cardId = typeof req.params.cardId === 'string' ? req.params.cardId.trim() : '';
-  if (!TASKBILL_VO_ID_RE.test(cardId)) {
-    res.status(400).json({ error: 'Invalid TaskBill card ID.' });
+  if (!CARD_ID_RE.test(cardId)) {
+    res.status(400).json({ error: 'Invalid card ID.' });
     return;
   }
 

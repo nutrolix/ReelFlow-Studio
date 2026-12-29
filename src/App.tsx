@@ -592,6 +592,17 @@ export default function App() {
     [updateCard, cleanupCardCloudinary, addToast]
   );
 
+  // Persist voiceDownloaded strictly in localStorage overrides (keeps existing Firestore rules intact)
+  const handleVoiceDownloaded = useCallback((card: ScriptCard) => {
+    const now = Date.now();
+    setOverrides((prev) =>
+      mergeCardPatch(prev, card.accountId, card.id, {
+        voiceDownloaded: true,
+        voiceDownloadedAt: now,
+      })
+    );
+  }, []);
+
   const handleCopyTitle = useCallback(
     (card: ScriptCard) => {
       const fullTitle = `${card.title} ${card.hashtags[0]} ${card.hashtags[1]}`.trim();
@@ -1726,21 +1737,23 @@ export default function App() {
           </div>
         </section>
 
-        {/* TaskBill Arlo Voiceover Status Bar — ONLY visible on TaskBill account */}
-        {activeAccount?.id === 'taskbill' && (
+        {/* Universal Arlo Voiceover Info Bar across ALL accounts */}
+        {activeAccount && (
           <section className="w-full max-w-full min-w-0 flex items-center gap-2.5 bg-blue-50/95 border border-blue-200 px-3.5 py-2.5 rounded-2xl shadow-2xs">
             <div className="w-8 h-8 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
               <Volume2 className="w-4 h-4" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-xs font-extrabold text-blue-950 truncate">
-                Arlo Deep Hindi Voiceovers (#201–#800) ·{' '}
-                <span className="tabular-nums text-blue-700">
-                  {getReadyTaskBillVoiceoverCount()} / {TASKBILL_VOICEOVER_TOTAL_TARGET} Ready
-                </span>
+                Arlo Deep Hindi Voiceovers · All Cards
+                {activeAccount.id === 'taskbill' && (
+                  <span className="tabular-nums text-blue-700">
+                    {' '}· {getReadyTaskBillVoiceoverCount()} / {TASKBILL_VOICEOVER_TOTAL_TARGET} Pre-Ready
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-blue-800/80 truncate">
-                Cards #001–#200 untouched · #201–#235 ready MP3s · #236–#800 auto-download on generate
+                Click Generate &amp; Download on any card — audio auto-downloads &amp; card turns green
               </p>
             </div>
           </section>
@@ -1834,6 +1847,7 @@ export default function App() {
                 onDeleteOrArchive={handleDeleteOrArchive}
                 onRestore={handleRestore}
                 onPermanentDelete={handlePermanentDelete}
+                onVoiceDownloaded={handleVoiceDownloaded}
                 onNotify={addToast}
               />
             ))}

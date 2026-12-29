@@ -44,6 +44,8 @@ export interface ScriptCard {
   vocalCopiedAt?: number;
   titleCopied: boolean;
   titleCopiedAt?: number;
+  voiceDownloaded?: boolean;
+  voiceDownloadedAt?: number;
   status: 'active' | 'completed' | 'deleted';
   completedAt?: number;
   deletedAt?: number;
@@ -72,6 +74,8 @@ export interface CardStatePatch {
   vocalCopiedAt?: number;
   titleCopied?: boolean;
   titleCopiedAt?: number;
+  voiceDownloaded?: boolean;
+  voiceDownloadedAt?: number;
   status?: 'active' | 'completed' | 'deleted';
   completedAt?: number;
   deletedAt?: number;
