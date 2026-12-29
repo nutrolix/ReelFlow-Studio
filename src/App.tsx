@@ -21,7 +21,6 @@ import {
   Trash2,
   Upload,
   User as UserIcon,
-  Volume2,
 } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
@@ -29,6 +28,7 @@ import { AddAccountModal } from './components/AddAccountModal';
 import { BrandSwipeTabs } from './components/BrandSwipeTabs';
 import { CloudSyncButton } from './components/CloudSyncButton';
 import { EditCardModal } from './components/EditCardModal';
+import { FreeVoiceSamplesPanel } from './components/FreeVoiceSamplesPanel';
 import { InstagramShareModal } from './components/InstagramShareModal';
 import { MetaSettingsModal } from './components/MetaSettingsModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -1737,26 +1737,13 @@ export default function App() {
           </div>
         </section>
 
-        {/* Universal Arlo Voiceover Info Bar across ALL accounts */}
+        {/* Free Neural Hindi Voice Samples (₹0 Unlimited) — Listen & Choose */}
         {activeAccount && (
-          <section className="w-full max-w-full min-w-0 flex items-center gap-2.5 bg-blue-50/95 border border-blue-200 px-3.5 py-2.5 rounded-2xl shadow-2xs">
-            <div className="w-8 h-8 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
-              <Volume2 className="w-4 h-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-extrabold text-blue-950 truncate">
-                Arlo Deep Hindi Voiceovers · All Cards
-                {activeAccount.id === 'taskbill' && (
-                  <span className="tabular-nums text-blue-700">
-                    {' '}· {getReadyTaskBillVoiceoverCount()} / {TASKBILL_VOICEOVER_TOTAL_TARGET} Pre-Ready
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-blue-800/80 truncate">
-                Click Generate &amp; Download on any card — audio auto-downloads &amp; card turns green
-              </p>
-            </div>
-          </section>
+          <FreeVoiceSamplesPanel
+            showTaskBillStats={activeAccount.id === 'taskbill'}
+            readyCount={getReadyTaskBillVoiceoverCount()}
+            totalTarget={TASKBILL_VOICEOVER_TOTAL_TARGET}
+          />
         )}
 
         {/* Top Compact Range Summary & Page Switcher */}
