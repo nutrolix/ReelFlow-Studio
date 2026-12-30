@@ -1,9 +1,12 @@
 import type { ScriptCard } from '../types';
 
-// Real measured Arlo TTS speech rate: ~0.378 sec/word (~158 words/min)
-export const ARLO_SEC_PER_WORD = 0.38;
-export const TARGET_MIN_WORDS = 84;
-export const TARGET_MAX_WORDS = 104;
+// Real measured fast Hindi TTS speech rate: Bodi 41w = 12s (0.293s/w), Arlo 34w = 12s (0.353s/w)
+// 104–120 words guarantees 30–36s on fast Bodi AND ~36–42s on Arlo (ALWAYS >= 30s!)
+export const ARLO_SEC_PER_WORD = 0.3;
+export const TARGET_MIN_WORDS = 104;
+export const TARGET_MAX_WORDS = 120;
+const MIN_WORDS_FLOOR = 102;
+const MAX_WORDS_CEIL = 122;
 
 export function countHindiWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
@@ -113,6 +116,8 @@ const MOTIONFLY_POOLS: Record<string, string[]> = {
     'इस सीमित समय के ऑफर का फायदा उठाकर आप एक छोटे बजट में ही पूरे महीने भर की दमदार प्रमोशन रील्स तैयार रख सकते हैं।',
     'बिना वॉटरमार्क के साफ वीडियो मिलने से आपका ब्रांड ज़्यादा प्रीमियम दिखता है और देखने वाले तुरंत भरोसा करते हैं।',
     'कम लागत और तेज़ गति का यही मेल आपको बाजार के बाकी प्रतिस्पर्धियों से कई कदम आगे ले जाने में मदद करता है।',
+    'जब एडिटिंग बजट नब्बे प्रतिशत तक कम होता है, तो आप बाकी पैसा ज़्यादा प्रचार और नए ग्राहक जोड़ने में लगा सकते हैं।',
+    'मोशन फ्लाई ए आई से छोटे व्यापारियों को अब बड़ी एजेंसी जैसा असरदार वीडियो अनुभव बेहद किफायती दाम में मिल रहा है।',
   ],
   workflow: [
     'अब भारी सॉफ्टवेयर सीखने, जटिल टाइमलाइन समझने या महंगा लैपटॉप खरीदने की कोई मजबूरी नहीं रह गई है।',
@@ -121,6 +126,8 @@ const MOTIONFLY_POOLS: Record<string, string[]> = {
     'तेज़ गति, साफ अक्षर और आकर्षक रंगों की वजह से दर्शक आपकी पूरी रील को अंत तक ध्यान से देखते हैं।',
     'जब वीडियो बनाने की झंझट खत्म होती है तो आप पूरा ध्यान अच्छे विचार, बेहतर स्क्रिप्ट और ज़्यादा ऑर्डर लाने पर लगा पाते हैं।',
     'चाहे आप अकेले काम कर रहे हों या छोटी टीम चला रहे हों, एक ही सरल प्रक्रिया से रोज़ लगातार शानदार परिणाम मिलते हैं।',
+    'न रेंडरिंग में लैपटॉप हैंग होने का डर रहता है और न ही घंटों बार-बार सुधार करने की थकान होती है।',
+    'एक ही दिन में पूरे हफ्ते की वीडियो तैयार रखकर आप अपने चैनल और बिज़नेस दोनों पर लगातार सक्रिय दिख सकते हैं।',
   ],
   business: [
     'आजकल लोग लंबा टेक्स्ट विज्ञापन पढ़ने के बजाय तेज़ और साफ मोशन रील देखकर ही तय करते हैं कि किससे सेवा लेनी है।',
@@ -129,6 +136,8 @@ const MOTIONFLY_POOLS: Record<string, string[]> = {
     'अपना हर नया ऑफर, त्योहार की छूट या नई सेवा साफ मोशन वीडियो में दिखाने से ग्राहक सीधे व्हाट्सऐप या कॉल पर संपर्क करते हैं।',
     'रोज़ दिखने वाला ब्रांड ही लोगों की याद में रहता है, इसलिए नियमित और किफायती वीडियो मार्केटिंग आज सबसे बड़ा फायदा है।',
     'अपने इलाके में सबसे आधुनिक और पेशेवर पहचान बनाने के लिए आज से ही छोटे बजट में शानदार रील्स बनाना शुरू कीजिए।',
+    'सिर्फ फोटो पोस्ट करने से ध्यान नहीं रुकता, लेकिन तेज़ मोशन ग्राफिक्स कुछ ही सेकंड में नया ग्राहक जोड़ लेते हैं।',
+    'जब आपका हर प्रचार संदेश साफ और प्रीमियम दिखता है, तो ग्राहक दाम पूछने से पहले ही आप पर भरोसा करने लगता है।',
   ],
   income: [
     'सिर्फ अपना काम चलाने तक सीमित मत रहिए, आप इसी तेज़ वीडियो सेवा से अपनी खुद की कमाई का नया जरिया भी बना सकते हैं।',
@@ -137,6 +146,9 @@ const MOTIONFLY_POOLS: Record<string, string[]> = {
     'यूट्यूबर और कंटेंट क्रिएटर अपने रेफरल कोड को अपने दर्शकों के साथ साझा करके हर नए उपयोगकर्ता पर सौ रुपये सीधी बैंक आय कमा सकते हैं।',
     'जितने ज़्यादा व्यापारियों और क्रिएटर्स तक आप यह उपयोगी टूल पहुंचाएंगे, उतनी ही मजबूत आपकी नियमित आय बनती जाएगी।',
     'सही समय पर शुरू किया गया स्मार्ट डिजिटल काम आपको कम निवेश में भी बड़ा और लंबे समय तक चलने वाला फायदा देता है।',
+    'अपने हर नए ग्राहक को बिना बड़े ऑफिस या भारी खर्च के अपने मोबाइल से ही यह शानदार सर्विस उपलब्ध कराइए।',
+    'न कोई उलझी हुई शर्त है और न ही पॉइंट्स का झंझट, हर सफल जुड़ाव पर आपकी सीधी कमाई साफ दिखाई देती है।',
+    'अगर आपके पास छोटा यूट्यूब चैनल, व्हाट्सऐप ग्रुप या इंस्टाग्राम पेज है, तो यही लिंक आपकी मासिक आय का मजबूत जरिया बन सकता है।',
   ],
   craft: [
     'सोशल मीडिया पर पहले तीन सेकंड तय करते हैं कि दर्शक आपकी वीडियो देखेगा या तुरंत ऊपर स्वाइप करके आगे बढ़ जाएगा।',
@@ -145,6 +157,8 @@ const MOTIONFLY_POOLS: Record<string, string[]> = {
     'एक ही दिन में पूरे हफ्ते की पांच से सात स्क्रिप्ट तैयार करके बैच में वीडियो बनाना निरंतरता बनाए रखने का सबसे स्मार्ट तरीका है।',
     'बिना वजह की लंबाई हटाकर काम की एक साफ बात पूरी ऊर्जा के साथ बताने से सेव और शेयर दोनों तेज़ी से बढ़ते हैं।',
     'आज के दर्शकों का ध्यान बेहद सीमित है, इसलिए हर सेकंड में स्पष्ट मूल्य और आकर्षक गति दिखाना बेहद ज़रूरी है।',
+    'जब कहानी शुरुआत में ही समस्या और समाधान का इशारा दे दे, तो दर्शक अंत तक जुड़े रहने के लिए खुद रुकता है।',
+    'तेज़ लय, बड़े पढ़ने योग्य अक्षर और साफ निष्कर्ष मिलकर आपकी साधारण जानकारी को वायरल वीडियो बना देते हैं।',
   ],
 };
 
@@ -192,42 +206,56 @@ const NUTROLIX_POOLS: Record<string, string[]> = {
     'जब प्लेट में ताज़ी सब्ज़ियां, पर्याप्त फाइबर और साफ प्रोटीन एक साथ होते हैं तो पेट लंबे समय तक भरा रहता है और सुस्ती नहीं आती।',
     'धीमे और ध्यान से खाने से दिमाग को सही वक्त पर पेट भरने का संकेत मिलता है, जिससे बेवजह ज़्यादा खाने की आदत छूटती है।',
     'रोज़ाना के छोटे सुधार किसी भी कठिन डाइट से ज़्यादा टिकाऊ होते हैं और पूरे परिवार की सेहत को स्वाभाविक रूप से बेहतर बनाते हैं।',
+    'रात का भोजन सोने से कम से कम दो से तीन घंटे पहले करने से पाचन सुधरता है और सुबह शरीर हल्का महसूस होता है।',
+    'सप्ताह में एक दिन पहले से आसान घर का मेनू तय कर लेने पर बाहर का अनहेल्दी खाना अपने आप कम हो जाता है।',
   ],
   junk: [
     'पैकेज्ड स्नैक्स और मीठे पेय दिखने में भले ही हल्के लगें, लेकिन इनमें छिपी चीनी, मैदा और खराब तेल धीरे-धीरे शरीर में सूजन बढ़ाते हैं।',
     'इनसे कुछ मिनटों के लिए तेज़ ऊर्जा ज़रूर महसूस होती है, पर आधे घंटे बाद ही थकान और दोबारा कुछ मीठा खाने की तलब शुरू हो जाती है।',
     'घर के बने असली और पूरे अनाज वाले विकल्प धीरे-धीरे पचते हैं, पाचन को मज़बूत रखते हैं और दिन भर स्थिर ताकत देते हैं।',
     'अगली बार कोई पैकेट उठाने से पहले बस उसका लेबल पढ़ लीजिए, यही छोटी आदत आपकी आधी बीमारी से पहले ही रक्षा कर देगी।',
+    'भुना चना, मखाना, ताज़ा फल और मुट्ठी भर मेवे रखने से शाम की अचानक भूख में जंक फूड खाने की ज़रूरत नहीं पड़ती।',
+    'लगातार मीठी ड्रिंक्स की जगह साफ पानी, नींबू पानी या छाछ चुनने से कैलोरी भी घटती है और पाचन भी दुरुस्त रहता है।',
   ],
   protein: [
     'अधिकतर भारतीय थाली में कार्बोहाइड्रेट भरपूर होता है, लेकिन मांसपेशियों, ताकत और मरम्मत के लिए ज़रूरी प्रोटीन काफी कम रह जाता है।',
     'पर्याप्त प्रोटीन सिर्फ बॉडी बनाने वालों के लिए नहीं, बल्कि हर उम्र के व्यक्ति के मेटाबॉलिज़्म, बालों, त्वचा और रोग प्रतिरोधक क्षमता के लिए आवश्यक है।',
     'दाल, पनीर, दही, चना, सोया और सत्तू को हर भोजन में थोड़ा-थोड़ा जोड़कर आप आसानी से अपना दैनिक लक्ष्य पूरा कर सकते हैं।',
     'सही मात्रा में असली प्रोटीन मिलने पर शरीर हल्का, ऊर्जावान और लंबे समय तक फुर्तीला महसूस करता है।',
+    'सुबह के नाश्ते में प्रोटीन जोड़ देने से दिन भर की अनावश्यक क्रेविंग और अचानक लगने वाली भूख काफी हद तक कम हो जाती है।',
+    'उम्र बढ़ने के साथ शरीर की ताकत और जोड़ों का सहारा बनाए रखने के लिए रोज़ाना पर्याप्त प्रोटीन लेना सबसे समझदारी है।',
   ],
   fitness: [
     'सिर्फ तराज़ू का नंबर कम होना असली फिटनेस नहीं है, असली लक्ष्य शरीर की चर्बी घटाकर मांसपेशियों की ताकत बचाना होता है।',
     'हफ्ते में कुछ दिन हल्की स्ट्रेंथ ट्रेनिंग और रोज़ाना नियमित पैदल चलने से दिल, हड्डियां और मूड तीनों मज़बूत रहते हैं।',
     'वर्कआउट के बाद शरीर को सही पानी और साफ पोषण देने से थकान जल्दी उतरती है और अगले दिन बेहतर प्रदर्शन मिलता है।',
     'एक दिन में बहुत ज़्यादा करने के बजाय रोज़ थोड़ा और लगातार करना ही लंबे समय तक फिट रहने का असली रहस्य है।',
+    'लंबे समय तक एक जगह बैठने वाले लोगों को हर एक घंटे में पांच मिनट उठकर टहलने से कमर दर्द और सुस्ती में बड़ी राहत मिलती है।',
+    'अच्छी रिकवरी और गहरी नींद भी कसरत जितनी ही ज़रूरी है क्योंकि शरीर असली मरम्मत आराम के समय ही करता है।',
   ],
   myth: [
     'इंटरनेट पर हर दिन एक नया डर या चमत्कारी नुस्खा वायरल होता है, जबकि असली स्वास्थ्य हमेशा विज्ञान और सरल आदतों पर टिकता है।',
     'किसी एक खाना या पोषक तत्व को पूरी तरह खलनायक बनाने से बेहतर है उसकी सही मात्रा, गुणवत्ता और अपने शरीर की ज़रूरत समझना।',
     'फैन्सी शब्दों और रंगीन पैकेजिंग के पीछे अक्सर साधारण सामग्री होती है, इसलिए लेबल की पहली तीन चीज़ें देखना सबसे समझदारी है।',
     'सही जानकारी होने पर आप बेवजह के महंगे सप्लीमेंट से बचते हैं और रोज़ के साधारण खाने से ही शानदार परिणाम पाते हैं।',
+    'शॉर्टकट देने वाले हर वायरल दावे के पीछे अक्सर सिर्फ विज्ञापन होता है, टिकाऊ बदलाव हमेशा धैर्य और सही आदत से आता है।',
+    'अपने शरीर के संकेत ध्यान से सुनना और समय पर सही जांच कराना किसी भी अफवाह पर भरोसा करने से कहीं ज़्यादा सुरक्षित है।',
   ],
   beauty: [
     'बाहरी तेल और क्रीम सिर्फ ऊपर से थोड़ी चमक दे सकते हैं, जबकि बालों और त्वचा की असली मजबूती शरीर के अंदर के पोषण से बनती है।',
     'आयरन, प्रोटीन, अच्छे वसा और पर्याप्त पानी की कमी होते ही बाल झड़ना, रूखापन और थकी हुई त्वचा साफ दिखाई देने लगती है।',
     'अच्छी नींद, तनाव में कमी और रोज़ाना ताज़ा मौसमी आहार किसी भी महंगे कॉस्मेटिक से ज़्यादा गहरा और प्राकृतिक निखार देते हैं।',
     'जब शरीर अंदर से संतुलित और पोषित रहता है तो उसका सकारात्मक असर आपके चेहरे और आत्मविश्वास पर अपने आप झलकता है।',
+    'अधिक चीनी और कम पानी पीने से त्वचा पर समय से पहले थकान दिखती है, इसलिए रोज़ाना हाइड्रेशन सबसे सरल नियम है।',
+    'मौसमी फल, हरी सब्ज़ियां और समय पर सोने की आदत कुछ ही हफ्तों में चेहरे की रंगत में साफ फर्क दिखाने लगती है।',
   ],
   lifestyle: [
     'अधूरी नींद और लगातार तनाव चुपचाप आपकी भूख बढ़ाने वाले हार्मोन, ऊर्जा और ध्यान लगाने की क्षमता तीनों को बिगाड़ देते हैं।',
     'सुबह उठने के बाद पर्याप्त पानी, थोड़ी धूप और रात को सोने से पहले स्क्रीन से दूरी जैसी आसान आदतें शरीर की घड़ी को ठीक करती हैं।',
     'छोटे-छोटे दैनिक सुधार कुछ ही हफ्तों में बेहतर पाचन, गहरी नींद और दिन भर स्थिर मानसिक स्पष्टता के रूप में सामने आते हैं।',
     'अपनी सेहत को किसी मजबूरी के बजाय रोज़ की अच्छी आदत बनाइए, तभी लंबे समय तक असली खुशी और ताकत साथ रहती है।',
+    'रात को एक तय समय पर सोने और जागने से सुबह बिना भारी थकान के ताज़गी के साथ दिन शुरू करना आसान हो जाता है।',
+    'दिन में कुछ मिनट गहरी सांस और शांत समय बिताने से तनाव कम होता है और काम में ध्यान लगाने की ताकत बढ़ती है।',
   ],
 };
 
@@ -826,10 +854,37 @@ function pickViralHook(
   return candidates[seed % candidates.length];
 }
 
+function getDomainFallbacks(card: ScriptCard): string[] {
+  const key = pickPoolKey(TASKBILL_POOLS, card.angle, card.accountId);
+  if (card.accountId === 'taskbill') {
+    if (key === 'billing' || key === 'finance') return [...TASKBILL_POOLS.platform, ...TASKBILL_POOLS.gyan];
+    if (key === 'inventory' || key === 'service') return [...TASKBILL_POOLS.billing, ...TASKBILL_POOLS.gyan];
+    if (key === 'staff' || key === 'crm') return [...TASKBILL_POOLS.automation, ...TASKBILL_POOLS.gyan];
+    return [...TASKBILL_POOLS.gyan, ...TASKBILL_POOLS.platform];
+  }
+  if (card.accountId === 'motionflyai') {
+    if (key === 'income') return [...MOTIONFLY_POOLS.business, ...MOTIONFLY_POOLS.pricing];
+    if (key === 'pricing') return [...MOTIONFLY_POOLS.business, ...MOTIONFLY_POOLS.workflow];
+    if (key === 'business') return [...MOTIONFLY_POOLS.pricing, ...MOTIONFLY_POOLS.workflow];
+    if (key === 'workflow') return [...MOTIONFLY_POOLS.business, ...MOTIONFLY_POOLS.craft];
+    return [...MOTIONFLY_POOLS.workflow, ...MOTIONFLY_POOLS.business];
+  }
+  if (card.accountId === 'fixfly') {
+    if (key === 'battery' || key === 'thermal') return [...FIXFLY_POOLS.care, ...FIXFLY_POOLS.safety];
+    if (key === 'upgrade') return [...FIXFLY_POOLS.thermal, ...FIXFLY_POOLS.care];
+    return [...FIXFLY_POOLS.care, ...FIXFLY_POOLS.safety];
+  }
+  if (key === 'diet' || key === 'junk') return [...NUTROLIX_POOLS.protein, ...NUTROLIX_POOLS.lifestyle];
+  if (key === 'protein' || key === 'fitness') return [...NUTROLIX_POOLS.diet, ...NUTROLIX_POOLS.lifestyle];
+  return [...NUTROLIX_POOLS.diet, ...NUTROLIX_POOLS.lifestyle];
+}
+
 /**
  * Deterministically prepends a punchy, scroll-stopping, angle-matched viral Devanagari Hindi hook
- * and expands uncolored/untouched scripts into the 84–104 word range (~32–40s at Arlo's 0.38s/word rate).
- * Preserves the original core message and CTA intact.
+ * and expands uncolored/short scripts into the 104–120 word range:
+ *   - On fast Gemini TTS voices like Bodi (~0.293s/word): 30.5s – 35.2s
+ *   - On Arlo (~0.353s/word): 36.7s – 42.3s
+ * Guarantees >= 30 full seconds AND a viral hook on every uncolored card across all 4 brands.
  */
 export function expandCardTo30to40Sec(card: ScriptCard): ScriptCard {
   const sentences = splitHindiSentences(card.vocalScript);
@@ -838,82 +893,64 @@ export function expandCardTo30to40Sec(card: ScriptCard): ScriptCard {
 
   const originalWords = countHindiWords(card.vocalScript);
   const seen = new Set<string>(sentences.map(normalizeForDedup));
-  const maxHookWords = originalWords >= 90 ? 10 : undefined;
+  const maxHookWords = originalWords >= 96 ? 10 : undefined;
   const viralHook = pickViralHook(card, body[0] || '', seen, maxHookWords);
   seen.add(normalizeForDedup(viralHook));
 
   const coreParts = [viralHook, ...body];
   let currentWords = countHindiWords([...coreParts, ...(cta ? [cta] : [])].join(' '));
 
-  const pool = getPoolForCard(card);
-  const fallbackPool =
-    card.accountId === 'taskbill'
-      ? TASKBILL_POOLS.gyan
-      : card.accountId === 'motionflyai'
-      ? MOTIONFLY_POOLS.craft
-      : card.accountId === 'fixfly'
-      ? FIXFLY_POOLS.care
-      : NUTROLIX_POOLS.lifestyle;
-
-  const combined = [...pool, ...fallbackPool];
+  const primaryPool = getPoolForCard(card);
+  const fallbackPool = getDomainFallbacks(card);
   const added: string[] = [];
 
-  // Deterministic prime-step indexing so neighboring cards get distinct combinations
-  const startOffset = (card.index * 7 + card.accountId.length * 3) % combined.length;
-  const step = 3;
+  const fillFrom = (list: string[], offsetSeed: number) => {
+    const startOffset = offsetSeed % list.length;
+    const step = list.length % 3 === 0 ? 2 : 3;
+    for (let i = 0; i < list.length && currentWords < TARGET_MIN_WORDS; i++) {
+      const candidate = list[(startOffset + i * step) % list.length];
+      const key = normalizeForDedup(candidate);
+      if (seen.has(key)) continue;
 
-  for (let i = 0; i < combined.length && currentWords < TARGET_MIN_WORDS; i++) {
-    const idx = (startOffset + i * step) % combined.length;
-    const candidate = combined[idx];
-    const key = normalizeForDedup(candidate);
-    if (seen.has(key)) continue;
+      const cWords = countHindiWords(candidate);
+      if (currentWords + cWords > TARGET_MAX_WORDS && currentWords >= MIN_WORDS_FLOOR) {
+        continue;
+      }
 
-    const cWords = countHindiWords(candidate);
-    if (currentWords + cWords > TARGET_MAX_WORDS && currentWords >= 80) {
-      continue;
+      seen.add(key);
+      added.push(candidate);
+      currentWords += cWords;
     }
+  };
 
-    seen.add(key);
-    added.push(candidate);
-    currentWords += cWords;
+  // Exhaust on-topic angle pool FIRST so scripts stay laser-focused on their exact topic
+  fillFrom(primaryPool, card.index * 5 + card.accountId.length);
+  if (currentWords < TARGET_MIN_WORDS) {
+    fillFrom(fallbackPool, card.index * 7 + card.angle.length);
   }
 
-  // Fallback: if still under 80 words, pull shortest unused sentence keeping total <= 105 (~40s)
-  if (currentWords < 80) {
-    const remaining = combined
+  // Fallback: if still under MIN_WORDS_FLOOR, pull shortest unused sentence keeping total <= MAX_WORDS_CEIL
+  if (currentWords < MIN_WORDS_FLOOR) {
+    const remaining = [...primaryPool, ...fallbackPool]
       .filter((s) => !seen.has(normalizeForDedup(s)))
       .sort((a, b) => countHindiWords(a) - countHindiWords(b));
     for (const candidate of remaining) {
       const cWords = countHindiWords(candidate);
-      if (currentWords + cWords <= 105) {
+      if (currentWords + cWords <= MAX_WORDS_CEIL) {
         seen.add(normalizeForDedup(candidate));
         added.push(candidate);
         currentWords += cWords;
-        if (currentWords >= 80) break;
+        if (currentWords >= MIN_WORDS_FLOOR) break;
       }
     }
   }
 
-  // Strict upper cap: if hook pushed total slightly over TARGET_MAX_WORDS, pop trailing added sentences
-  while (added.length > 0 && currentWords > TARGET_MAX_WORDS) {
-    const removed = added.pop()!;
-    currentWords -= countHindiWords(removed);
-  }
-
-  // Second safety net: if popping dropped under 80, re-allow up to 105 words (~40s)
-  if (currentWords < 80) {
-    const remaining = combined
-      .filter((s) => !seen.has(normalizeForDedup(s)))
-      .sort((a, b) => countHindiWords(a) - countHindiWords(b));
-    for (const candidate of remaining) {
-      const cWords = countHindiWords(candidate);
-      if (currentWords + cWords <= 105) {
-        seen.add(normalizeForDedup(candidate));
-        added.push(candidate);
-        currentWords += cWords;
-        if (currentWords >= 80) break;
-      }
-    }
+  // Trim only added sentences if total exceeded MAX_WORDS_CEIL while never dropping below MIN_WORDS_FLOOR
+  while (added.length > 0 && currentWords > MAX_WORDS_CEIL) {
+    const lastWords = countHindiWords(added[added.length - 1]);
+    if (currentWords - lastWords < MIN_WORDS_FLOOR) break;
+    added.pop();
+    currentWords -= lastWords;
   }
 
   const finalScript = [...coreParts, ...added, ...(cta ? [cta] : [])]

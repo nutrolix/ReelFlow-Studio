@@ -438,15 +438,17 @@ export default function App() {
     return base.map((card) => {
       const patch = accOverrides[card.id];
       const mergedCard = patch ? { ...card, ...patch } : card;
-      // Only expand uncolored, active, unedited cards to 30–40s — leave every colored/used/edited card 100% untouched!
-      const isUncoloredUntouched =
+      // Upgrade ALL uncolored active cards that don't yet meet the real >=30s threshold (102+ words for fast Bodi/Arlo TTS).
+      // Leave EVERY colored/copied/voice-downloaded/completed/deleted card 100% untouched!
+      const isUncoloredActive =
         mergedCard.status === 'active' &&
         !mergedCard.vocalCopied &&
         !mergedCard.titleCopied &&
-        !mergedCard.voiceDownloaded &&
-        !patch?.vocalScript &&
-        !patch?.aiEnhanced;
-      return isUncoloredUntouched ? expandCardTo30to40Sec(mergedCard) : mergedCard;
+        !mergedCard.voiceDownloaded;
+      const currentWords = mergedCard.vocalScript.trim().split(/\s+/).filter(Boolean).length;
+      const needsUpgrade =
+        isUncoloredActive && (!patch?.vocalScript || currentWords < 102);
+      return needsUpgrade ? expandCardTo30to40Sec(mergedCard) : mergedCard;
     });
   }, [activeAccount, overrides]);
 
