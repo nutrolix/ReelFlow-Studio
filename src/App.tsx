@@ -28,7 +28,6 @@ import { AddAccountModal } from './components/AddAccountModal';
 import { BrandSwipeTabs } from './components/BrandSwipeTabs';
 import { CloudSyncButton } from './components/CloudSyncButton';
 import { EditCardModal } from './components/EditCardModal';
-import { FreeVoiceSamplesPanel } from './components/FreeVoiceSamplesPanel';
 import { InstagramShareModal } from './components/InstagramShareModal';
 import { MetaSettingsModal } from './components/MetaSettingsModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -95,10 +94,6 @@ import {
   writeVideoToLinkedFolder,
   type StorageUsageInfo,
 } from './lib/videoDb';
-import {
-  getReadyTaskBillVoiceoverCount,
-  TASKBILL_VOICEOVER_TOTAL_TARGET,
-} from './lib/voiceoverApi';
 import type {
   BrandAccount,
   CardStatePatch,
@@ -439,8 +434,10 @@ export default function App() {
       const patch = accOverrides[card.id];
       const mergedCard = patch ? { ...card, ...patch } : card;
       // Upgrade ALL uncolored active cards that don't yet meet the real >=30s threshold (102+ words for fast Bodi/Arlo TTS).
-      // Leave EVERY colored/copied/voice-downloaded/completed/deleted card 100% untouched!
+      // Leave EVERY colored/copied/voice-downloaded/completed/deleted card AND FixFly #001-#206 100% untouched!
+      const isLockedFixfly = mergedCard.accountId === 'fixfly' && mergedCard.index <= 206;
       const isUncoloredActive =
+        !isLockedFixfly &&
         mergedCard.status === 'active' &&
         !mergedCard.vocalCopied &&
         !mergedCard.titleCopied &&
@@ -1758,15 +1755,6 @@ export default function App() {
             </select>
           </div>
         </section>
-
-        {/* Free Neural Hindi Voice Samples (₹0 Unlimited) — Listen & Choose */}
-        {activeAccount && (
-          <FreeVoiceSamplesPanel
-            showTaskBillStats={activeAccount.id === 'taskbill'}
-            readyCount={getReadyTaskBillVoiceoverCount()}
-            totalTarget={TASKBILL_VOICEOVER_TOTAL_TARGET}
-          />
-        )}
 
         {/* Top Compact Range Summary & Page Switcher */}
         <div className="flex items-center justify-between gap-2 text-xs text-slate-600 font-medium tabular-nums px-0.5 min-w-0">
